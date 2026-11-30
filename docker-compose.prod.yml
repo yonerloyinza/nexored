@@ -1,0 +1,145 @@
+version: '3.8'
+
+services:
+  # ============================================
+  # POSTGRESQL + PostGIS
+  # ============================================
+  postgres:
+    image: postgis/postgis:16-3.4-alpine
+    container_name: nexored-postgres
+    restart: always
+    environment:
+      POSTGRES_DB: nexored
+      POSTGRES_USER: nexored
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-nexored}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    networks:
+      - nexored-internal
+    labels:
+      - "traefik.enable=false"
+
+  # ============================================
+  # REDIS
+  # ============================================
+  redis:
+    image: redis:7-alpine
+    container_name: nexored-redis
+    restart: always
+    command: redis-server --appendonly yes --maxmemory 512mb --maxmemory-policy allkeys-lru
+    volumes:
+      - redis_data:/data
+    networks:
+      - nexored-internal
+    labels:
+      - "traefik.enable=false"
+
+  # ============================================
+  # RUSTFS (S3-compatible Storage)
+  # ============================================
+  rustfs:
+    image: rustfs/rustfs:latest
+    container_name: nexored-rustfs
+    restart: always
+    command: server /data --console-address ":9001"
+    environment:
+      RUSTFS_ROOT_USER: ${RUSTFS_USER:-nexored}
+      RUSTFS_ROOT_PASSWORD: ${RUSTFS_PASSWORD:-nexored-secret}
+    volumes:
+      - rustfs_data:/data
+    networks:
+      - nexored-internal
+    labels:
+      - "traefik.enable=false"
+
+  # ============================================
+  # BACKEND (NestJS)
+  # ============================================
+  backend:
+    image: nexored/backend:latest
+    container_name: nexored-backend
+    restart: always
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: "postgresql://nexored:${DB_PASSWORD:-nexored}@postgres:5432/nexored?schema=public"
+      REDIS_URL: "redis://redis:6379"
+      JWT_SECRET: ${JWT_SECRET}
+      JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET}
+      MAGIC_LINK_SECRET: ${MAGIC_LINK_SECRET}
+      S3_ENDPOINT: "http://rustfs:9000"
+      S3_ACCESS_KEY: ${RUSTFS_USER:-nexored}
+      S3_SECRET_KEY: ${RUSTFS_PASSWORD:-nexored-secret}
+      S3_BUCKET: nexored
+      S3_REGION: us-east-1
+      PORT: 3000
+      FRONTEND_URL: "https://nexored.xprad.com"
+      SOCKET_CORS_ORIGIN: "https://nexored.xprad.com"
+    depends_on:
+      - postgres
+      - redis
+      - rustfs
+    networks:
+      - nexored-internal
+      - traefik-public
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.nexored-backend.rule=Host(`nexored.xprad.com`) && PathPrefix(`/api`)"
+      - "traefik.http.routers.nexored-backend.entrypoints=websecure"
+      - "traefik.http.routers.nexored-backend.tls.certresolver=letsencrypt"
+      - "traefik.http.services.nexored-backend.loadbalancer.server.port=3000"
+      - "traefik.http.middlewares.nexored-cors.headers.accessControlAllowOriginList=https://nexored.xprad.com"
+      - "traefik.http.routers.nexored-backend.middlewares=nexored-cors"
+
+  # ============================================
+  # PWA CLIENT (Next.js)
+  # ============================================
+  pwa-client:
+    image: nexored/pwa:latest
+    container_name: nexored-pwa
+    restart: always
+    environment:
+      NODE_ENV: production
+      NEXT_PUBLIC_API_URL: "https://nexored.xprad.com"
+      NEXT_PUBLIC_SOCKET_URL: "https://nexored.xprad.com"
+      NEXT_PUBLIC_PWA_URL: "https://nexored.xprad.com"
+    networks:
+      - nexored-internal
+      - traefik-public
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.nexored-pwa.rule=Host(`nexored.xprad.com`)"
+      - "traefik.http.routers.nexored-pwa.entrypoints=websecure"
+      - "traefik.http.routers.nexored-pwa.tls.certresolver=letsencrypt"
+      - "traefik.http.services.nexored-pwa.loadbalancer.server.port=3001"
+
+  # ============================================
+  # ADMIN PANEL (Next.js)
+  # ============================================
+  admin-panel:
+    image: nexored/admin:latest
+    container_name: nexored-admin
+    restart: always
+    environment:
+      NODE_ENV: production
+      NEXT_PUBLIC_API_URL: "https://nexored.xprad.com"
+    networks:
+      - nexored-internal
+      - traefik-public
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.nexored-admin.rule=Host(`admin.nexored.xprad.com`)"
+      - "traefik.http.routers.nexored-admin.entrypoints=websecure"
+      - "traefik.http.routers.nexored-admin.tls.certresolver=letsencrypt"
+      - "traefik.http.services.nexored-admin.loadbalancer.server.port=3002"
+
+volumes:
+  postgres_data:
+  redis_data:
+  rustfs_data:
+
+networks:
+  nexored-internal:
+    driver: bridge
+  traefik-public:
+    external: true
+    name: traefik_default

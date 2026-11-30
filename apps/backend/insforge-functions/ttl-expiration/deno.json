@@ -1,0 +1,12 @@
+{
+  "name": "ttl-expiration-worker",
+  "version": "1.0.0",
+  "description": "Processes order TTL expiration and releases stock",
+  "imports": {
+    "std/": "https://deno.land/std@0.168.0/"
+  },
+  "tasks": {
+    "dev": "deno run --allow-net --allow-env index.ts",
+    "deploy": "npx -y @insforge/cli functions deploy ttl-expiration-worker --source ./"
+  }
+}

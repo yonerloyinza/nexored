@@ -1,0 +1,3 @@
+-- AlterTable
+ALTER TABLE "users" ADD COLUMN     "avg_rating" DOUBLE PRECISION NOT NULL DEFAULT 5.0,
+ADD COLUMN     "total_reviews" INTEGER NOT NULL DEFAULT 0;

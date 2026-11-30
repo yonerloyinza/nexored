@@ -1,0 +1,1196 @@
+// ============================================
+// PRISMA SCHEMA - NEXORED Backend
+// ============================================
+
+generator client {
+  provider = "prisma-client-js"
+  previewFeatures = ["jsonProtocol"]
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ============================================
+// ENUMS
+// ============================================
+
+enum Role {
+  OWNER
+  CASHIER
+  AGENT
+  COURIER
+  SYSTEM
+}
+
+enum BusinessMemberStatus {
+  ACTIVE
+  PENDING_APPROVAL
+  BLOCKED
+}
+
+enum ItemType {
+  PHYSICAL_PRODUCT
+  TICKET_PASSAGE
+  RESTAURANT_PROMO
+}
+
+enum ItemVisibility {
+  PUBLIC
+  APPROVAL_REQUIRED
+}
+
+enum OrderStatus {
+  RESERVED
+  AT_COUNTER
+  PAID
+  IN_TRANSIT
+  COMPLETED
+  CANCELLED
+  EXPIRED
+}
+
+enum OrderDeliveryType {
+  PICKUP
+  DELIVERY
+}
+
+enum PaymentMethod {
+  CASH
+  CARD
+  TRANSFER
+  WALLET
+  COD
+}
+
+enum WalletType {
+  COMMISSION
+  CASH
+}
+
+enum Currency {
+  CUP
+  MLC
+  USD
+  EUR
+}
+
+enum SettlementStatus {
+  REQUESTED
+  MARKED_PAID
+  CONFIRMED
+  DISPUTED
+  CANCELLED
+}
+
+enum SettlementMethod {
+  TRANSFER
+  CASH
+}
+
+enum ScanType {
+  PICKUP
+  DELIVERY
+}
+
+enum ChatParticipantRole {
+  BUSINESS
+  AGENT
+  CUSTOMER
+}
+
+// ============================================
+// CORE MODELS
+// ============================================
+
+model User {
+  id            String    @id @default(uuid()) @db.Uuid
+  email         String?   @unique @db.VarChar(255)
+  phone         String?   @unique @db.VarChar(32)
+  password_hash String?   @db.VarChar(255)
+  full_name     String    @db.VarChar(128)
+  avatar_url    String?   @db.VarChar(512)
+  is_active     Boolean   @default(true)
+  avg_rating    Float     @default(5.0)
+  total_reviews Int       @default(0)
+  created_at    DateTime  @default(now()) @db.Timestamptz
+  updated_at    DateTime  @updatedAt @db.Timestamptz
+
+  business_members BusinessMember[]
+  orders           Order[]              @relation("CustomerOrders")
+  agent_orders     Order[]              @relation("AgentOrders")
+  courier_orders   Order[]              @relation("CourierOrders")
+  wallet_transactions WalletTransaction[]
+  settlements      Settlement[]         @relation("SettlementRequester")
+  confirmed_settlements Settlement[]   @relation("SettlementConfirmer")
+  chat_messages    ChatMessage[]
+  security_events  SecurityEvent[]
+  refresh_tokens   RefreshToken[]
+  otp_verifications OtpVerification[]
+  reputation_scores ReputationScore[]
+
+  // Transport domain relations
+  vehicles Vehicle[] @relation("DriverVehicles")
+  driver_trips Trip[] @relation("DriverTrips")
+  assistant_trips Trip[] @relation("AssistantTrips")
+  sold_bookings Booking[] @relation("SoldByBookings")
+  collected_bookings Booking[] @relation("CollectedByBookings")
+  passenger_bookings Booking[] @relation("PassengerBookings")
+  sold_parcels Parcel[] @relation("SoldByParcels")
+  trip_events_reported TripEvent[] @relation("TripEventReporter")
+  trip_messages_sent TripMessage[] @relation("TripMessageSender")
+  trip_messages_received TripMessage[] @relation("TripMessageRecipient")
+  commission_paid CommissionLedger[] @relation("CommissionPayer")
+  commission_received CommissionLedger[] @relation("CommissionBeneficiary")
+  trip_reviews_given TripReview[] @relation("TripReviewer")
+  agent_links_as_driver AgentNetworkLink[] @relation("DriverAgentLinks")
+  agent_links_as_parent AgentNetworkLink[] @relation("ParentAgentLinks")
+  agent_links_as_agent AgentNetworkLink[] @relation("AgentLinks")
+  trip_agent_as_parent TripAgentPermission[] @relation("TripAgentParent")
+  trip_agent_as_agent TripAgentPermission[] @relation("TripAgentAgent")
+  operator_subscription OperatorSubscription[] @relation("DriverSubscription")
+  agent_landings AgentLanding[]
+  agent_appointments Appointment[] @relation("AgentAppointments")
+  chat_participants ChatParticipant[]
+  wallets          Wallet[]
+  cashier_orders   Order[] @relation("CashierOrders")
+  sent_broadcasts  BroadcastMessage[]
+
+  @@index([phone])
+  @@index([email])
+  @@map("users")
+}
+
+model Business {
+  id                    String   @id @default(uuid()) @db.Uuid
+  name                  String   @db.VarChar(128)
+  slug                  String   @unique @db.VarChar(64)
+  description           String?  @db.Text
+  logo_url              String?  @db.VarChar(512)
+  cover_url             String?  @db.VarChar(512)
+  address               String?  @db.VarChar(256)
+  latitude              Float?
+  longitude             Float?
+  phone                 String?  @db.VarChar(32)
+  email                 String?  @db.VarChar(255)
+  website               String?  @db.VarChar(255)
+  timezone              String   @default("America/Havana") @db.VarChar(64)
+  currency_list         Currency[] @default([])
+  default_ttl_minutes   Int      @default(120)
+  guarantee_days        Int      @default(7)
+  catalog_visibility    ItemVisibility @default(PUBLIC)
+  is_active             Boolean  @default(true)
+  created_at            DateTime @default(now()) @db.Timestamptz
+  updated_at            DateTime @updatedAt @db.Timestamptz
+
+  members         BusinessMember[]
+  items           Item[]
+  orders          Order[]
+  wallets         Wallet[]
+  settlements     Settlement[]
+  chat_threads    ChatThread[]
+  security_events SecurityEvent[]
+  broadcast_messages BroadcastMessage[]
+  reputation_scores ReputationScore[]
+  promoted_items AgentPromotedItem[]
+  appointments Appointment[]
+  order_events      OrderEvent[]
+  stock_events      StockEvent[]
+  wallet_transactions WalletTransaction[]
+
+  @@index([slug])
+  @@index([is_active])
+  @@map("businesses")
+}
+
+model BusinessMember {
+  id          String   @id @default(uuid()) @db.Uuid
+  business_id String   @db.Uuid
+  user_id     String   @db.Uuid
+  role        Role
+  status      BusinessMemberStatus @default(ACTIVE)
+  invited_by  String?  @db.Uuid
+  joined_at   DateTime @default(now()) @db.Timestamptz
+  created_at  DateTime @default(now()) @db.Timestamptz
+  updated_at  DateTime @updatedAt @db.Timestamptz
+
+  business Business @relation(fields: [business_id], references: [id], onDelete: Cascade)
+  user     User     @relation(fields: [user_id], references: [id], onDelete: Cascade)
+
+  @@unique([business_id, user_id])
+  @@index([business_id])
+  @@index([user_id])
+  @@index([role])
+  @@index([status])
+  @@map("business_members")
+}
+
+// ============================================
+// CATALOG — POLYMORPHIC ITEMS
+// ============================================
+
+model Item {
+  id                String    @id @default(uuid()) @db.Uuid
+  business_id       String    @db.Uuid
+  type              ItemType
+  name              String    @db.VarChar(128)
+  description       String?   @db.Text
+  base_price        Int
+  currency          Currency
+  stock_quantity    Int       @default(0)
+  reserved_quantity Int       @default(0)
+  ttl_minutes       Int?
+  visibility        ItemVisibility @default(PUBLIC)
+  requires_approval Boolean   @default(false)
+  is_active         Boolean   @default(true)
+  sort_order        Int       @default(0)
+  created_at        DateTime  @default(now()) @db.Timestamptz
+  updated_at        DateTime  @updatedAt @db.Timestamptz
+
+  details           Json
+  marketing_images  String[]  @default([])
+  marketing_pdf_url String?
+  marketing_copy    String?   @db.Text
+  referral_code     String    @unique @db.VarChar(32)
+
+  business      Business     @relation(fields: [business_id], references: [id], onDelete: Cascade)
+  order_items   OrderItem[]
+  stock_events  StockEvent[]
+  promoted_items AgentPromotedItem[]
+  appointments  Appointment[]
+
+  @@index([business_id])
+  @@index([business_id, type])
+  @@index([business_id, is_active])
+  @@index([referral_code])
+  @@map("items")
+}
+
+model StockEvent {
+  id            String   @id @default(uuid()) @db.Uuid
+  item_id       String   @db.Uuid
+  business_id   String   @db.Uuid
+  change        Int
+  reason        String   @db.VarChar(64)
+  reference_id  String?  @db.Uuid
+  previous_qty  Int
+  new_qty       Int
+  created_at    DateTime @default(now()) @db.Timestamptz
+
+  item      Item     @relation(fields: [item_id], references: [id], onDelete: Cascade)
+  business  Business @relation(fields: [business_id], references: [id], onDelete: Cascade)
+
+  @@index([item_id])
+  @@index([business_id])
+  @@index([created_at])
+  @@map("stock_events")
+}
+
+// ============================================
+// ORDERS — IMMUTABLE FINANCIAL RECORDS
+// ============================================
+
+model Order {
+  id                  String            @id @default(uuid()) @db.Uuid
+  business_id         String            @db.Uuid
+  customer_id         String?           @db.Uuid
+  customer_phone      String            @db.VarChar(32)
+  customer_name       String?           @db.VarChar(128)
+  agent_id            String?           @db.Uuid
+  courier_id          String?           @db.Uuid
+  cashier_id          String?           @db.Uuid
+
+  base_price          Int
+  final_price         Int
+  commission_amount   Int
+  delivery_fee        Int               @default(0)
+  currency            Currency
+
+  status              OrderStatus       @default(RESERVED)
+  delivery_type       OrderDeliveryType @default(PICKUP)
+  payment_method      PaymentMethod?
+
+  qr_token            String            @unique @db.VarChar(64)
+  magic_link_token    String            @unique @db.Text
+  magic_link_expires  DateTime          @db.Timestamptz
+
+  reserved_at         DateTime          @default(now()) @db.Timestamptz
+  expires_at          DateTime          @db.Timestamptz
+  paid_at             DateTime?         @db.Timestamptz
+  completed_at        DateTime?         @db.Timestamptz
+  cancelled_at        DateTime?         @db.Timestamptz
+  created_at          DateTime          @default(now()) @db.Timestamptz
+  updated_at          DateTime          @updatedAt @db.Timestamptz
+
+  delivery_address    String?           @db.Text
+  delivery_lat        Float?
+  delivery_lng        Float?
+  delivery_notes      String?           @db.Text
+
+  business         Business      @relation(fields: [business_id], references: [id], onDelete: Cascade)
+  customer         User?         @relation("CustomerOrders", fields: [customer_id], references: [id], onDelete: SetNull)
+  agent            User?         @relation("AgentOrders", fields: [agent_id], references: [id], onDelete: SetNull)
+  courier          User?         @relation("CourierOrders", fields: [courier_id], references: [id], onDelete: SetNull)
+  cashier          User?         @relation("CashierOrders", fields: [cashier_id], references: [id], onDelete: SetNull)
+  items            OrderItem[]
+  events           OrderEvent[]
+  chat_thread      ChatThread?
+  appointment      Appointment?
+  // settlement removed - settlements are wallet withdrawals, not tied to orders
+
+  @@index([business_id])
+  @@index([business_id, status])
+  @@index([business_id, created_at])
+  @@index([agent_id])
+  @@index([courier_id])
+  @@index([customer_phone])
+  @@index([qr_token])
+  @@index([magic_link_token])
+  @@index([expires_at])
+  @@map("orders")
+}
+
+model OrderItem {
+  id              String   @id @default(uuid()) @db.Uuid
+  order_id        String   @db.Uuid
+  item_id         String   @db.Uuid
+  quantity        Int      @default(1)
+  unit_price      Int
+  total_price     Int
+  currency        Currency
+  variant_sku     String?  @db.VarChar(64)
+  variant_name    String?  @db.VarChar(128)
+  passenger_data  Json?
+  created_at      DateTime @default(now()) @db.Timestamptz
+
+  order Order @relation(fields: [order_id], references: [id], onDelete: Cascade)
+  item  Item  @relation(fields: [item_id], references: [id], onDelete: Cascade)
+
+  @@index([order_id])
+  @@index([item_id])
+  @@map("order_items")
+}
+
+model OrderEvent {
+  id               String        @id @default(uuid()) @db.Uuid
+  order_id         String        @db.Uuid
+  business_id      String        @db.Uuid
+  from_status      OrderStatus?
+  to_status        OrderStatus
+  actor_id         String        @db.Uuid
+  actor_role       Role
+  note             String?       @db.Text
+  metadata         Json?
+  device_timestamp DateTime      @db.Timestamptz
+  created_at       DateTime      @default(now()) @db.Timestamptz
+
+  order     Order     @relation(fields: [order_id], references: [id], onDelete: Cascade)
+  business  Business  @relation(fields: [business_id], references: [id], onDelete: Cascade)
+
+  @@index([order_id])
+  @@index([business_id])
+  @@index([actor_id])
+  @@index([created_at])
+  @@map("order_events")
+}
+
+// ============================================
+// WALLETS — MULTI-CURRENCY LEDGER
+// ============================================
+
+model Wallet {
+  id            String      @id @default(uuid()) @db.Uuid
+  business_id   String      @db.Uuid
+  user_id       String      @db.Uuid
+  type          WalletType
+  currency      Currency
+  balance       Int         @default(0)
+  held_balance  Int         @default(0)
+  created_at    DateTime    @default(now()) @db.Timestamptz
+  updated_at    DateTime    @updatedAt @db.Timestamptz
+
+  business     Business             @relation(fields: [business_id], references: [id], onDelete: Cascade)
+  user         User                 @relation(fields: [user_id], references: [id], onDelete: Cascade)
+  transactions WalletTransaction[]
+  settlements  Settlement[]
+
+  @@unique([business_id, user_id, type, currency])
+  @@index([business_id])
+  @@index([user_id])
+  @@index([business_id, user_id])
+  @@map("wallets")
+}
+
+model WalletTransaction {
+  id              String        @id @default(uuid()) @db.Uuid
+  wallet_id       String        @db.Uuid
+  business_id     String        @db.Uuid
+  user_id         String        @db.Uuid
+  type            WalletType
+  currency        Currency
+  amount          Int
+  balance_after   Int
+  reason          String        @db.VarChar(64)
+  reference_id    String?       @db.Uuid
+  reference_type  String?       @db.VarChar(32)
+  idempotency_key String        @unique @db.VarChar(64)
+  created_at      DateTime      @default(now()) @db.Timestamptz
+
+  wallet   Wallet   @relation(fields: [wallet_id], references: [id], onDelete: Cascade)
+  business Business @relation(fields: [business_id], references: [id], onDelete: Cascade)
+  user     User     @relation(fields: [user_id], references: [id], onDelete: Cascade)
+
+  @@index([wallet_id])
+  @@index([business_id])
+  @@index([user_id])
+  @@index([reference_id])
+  @@index([created_at])
+  @@map("wallet_transactions")
+}
+
+// ============================================
+// SETTLEMENTS — DUAL CONFIRMATION
+// ============================================
+
+model Settlement {
+  id                String            @id @default(uuid()) @db.Uuid
+  business_id       String            @db.Uuid
+  requester_id      String            @db.Uuid
+  confirmer_id      String?           @db.Uuid
+  wallet_id         String            @db.Uuid
+  amount            Int
+  currency          Currency
+  method            SettlementMethod
+  status            SettlementStatus  @default(REQUESTED)
+  evidence_url      String?           @db.VarChar(512)
+  confirmer_note    String?           @db.Text
+  requested_at      DateTime          @default(now()) @db.Timestamptz
+  marked_paid_at    DateTime?         @db.Timestamptz
+  confirmed_at      DateTime?         @db.Timestamptz
+  cancelled_at      DateTime?         @db.Timestamptz
+  created_at        DateTime          @default(now()) @db.Timestamptz
+  updated_at        DateTime          @updatedAt @db.Timestamptz
+
+  business    Business  @relation(fields: [business_id], references: [id], onDelete: Cascade)
+  requester   User      @relation("SettlementRequester", fields: [requester_id], references: [id], onDelete: Cascade)
+  confirmer   User?     @relation("SettlementConfirmer", fields: [confirmer_id], references: [id], onDelete: SetNull)
+  wallet      Wallet    @relation(fields: [wallet_id], references: [id], onDelete: Cascade)
+
+  @@index([business_id])
+  @@index([business_id, status])
+  @@index([requester_id])
+  @@index([wallet_id])
+  @@map("settlements")
+}
+
+// ============================================
+// CHAT — CONTEXTUAL MESSAGING
+// ============================================
+
+model ChatThread {
+  id            String   @id @default(uuid()) @db.Uuid
+  business_id   String?  @db.Uuid
+  order_id      String?  @unique @db.Uuid
+  title         String?  @db.VarChar(128)
+  created_at    DateTime @default(now()) @db.Timestamptz
+  updated_at    DateTime @updatedAt @db.Timestamptz
+
+  business  Business?     @relation(fields: [business_id], references: [id], onDelete: Cascade)
+  order     Order?        @relation(fields: [order_id], references: [id], onDelete: Cascade)
+  messages  ChatMessage[]
+  appointment Appointment?
+  participants ChatParticipant[]
+
+  @@index([business_id])
+  @@index([order_id])
+  @@map("chat_threads")
+}
+
+model ChatParticipant {
+  id            String   @id @default(uuid()) @db.Uuid
+  thread_id     String   @db.Uuid
+  user_id       String   @db.Uuid
+  role          ChatParticipantRole
+  joined_at     DateTime @default(now()) @db.Timestamptz
+  last_read_at  DateTime? @db.Timestamptz
+
+  thread ChatThread @relation(fields: [thread_id], references: [id], onDelete: Cascade)
+  user   User       @relation(fields: [user_id], references: [id], onDelete: Cascade)
+
+  @@unique([thread_id, user_id])
+  @@index([thread_id])
+  @@index([user_id])
+  @@map("chat_participants")
+}
+
+model ChatMessage {
+  id            String   @id @default(uuid()) @db.Uuid
+  thread_id     String   @db.Uuid
+  sender_id     String   @db.Uuid
+  content       String   @db.Text
+  media_url     String?  @db.VarChar(512)
+  media_type    String?  @db.VarChar(32)
+  created_at    DateTime @default(now()) @db.Timestamptz
+
+  thread ChatThread @relation(fields: [thread_id], references: [id], onDelete: Cascade)
+  sender User       @relation(fields: [sender_id], references: [id], onDelete: Cascade)
+
+  @@index([thread_id])
+  @@index([sender_id])
+  @@index([created_at])
+  @@map("chat_messages")
+}
+
+model BroadcastMessage {
+  id          String   @id @default(uuid()) @db.Uuid
+  business_id String   @db.Uuid
+  sender_id   String   @db.Uuid
+  title       String   @db.VarChar(128)
+  content     String   @db.Text
+  media_url   String?  @db.VarChar(512)
+  sent_at     DateTime @default(now()) @db.Timestamptz
+
+  business Business @relation(fields: [business_id], references: [id], onDelete: Cascade)
+  sender   User     @relation(fields: [sender_id], references: [id], onDelete: Cascade)
+
+  @@index([business_id])
+  @@index([sent_at])
+  @@map("broadcast_messages")
+}
+
+// ============================================
+// AUTH & SECURITY
+// ============================================
+
+model RefreshToken {
+  id            String   @id @default(uuid()) @db.Uuid
+  user_id       String   @db.Uuid
+  token_hash    String   @db.VarChar(128)
+  user_agent    String?  @db.Text
+  ip_address    String?  @db.VarChar(45)
+  expires_at    DateTime @db.Timestamptz
+  revoked_at    DateTime? @db.Timestamptz
+  created_at    DateTime @default(now()) @db.Timestamptz
+
+  user User @relation(fields: [user_id], references: [id], onDelete: Cascade)
+
+  @@index([user_id])
+  @@index([token_hash])
+  @@index([expires_at])
+  @@map("refresh_tokens")
+}
+
+model OtpVerification {
+  id            String   @id @default(uuid()) @db.Uuid
+  user_id       String?  @db.Uuid
+  phone         String   @db.VarChar(32)
+  code_hash     String   @db.VarChar(128)
+  purpose       String   @db.VarChar(32)
+  attempts      Int      @default(0)
+  max_attempts  Int      @default(5)
+  expires_at    DateTime @db.Timestamptz
+  verified_at   DateTime? @db.Timestamptz
+  created_at    DateTime @default(now()) @db.Timestamptz
+
+  user User? @relation(fields: [user_id], references: [id], onDelete: Cascade)
+
+  @@index([phone])
+  @@index([user_id])
+  @@index([expires_at])
+  @@map("otp_verifications")
+}
+
+model SecurityEvent {
+  id            String   @id @default(uuid()) @db.Uuid
+  business_id   String?  @db.Uuid
+  user_id       String?  @db.Uuid
+  event_type    String   @db.VarChar(64)
+  severity      String   @db.VarChar(16)
+  description   String   @db.Text
+  metadata      Json?
+  ip_address    String?  @db.VarChar(45)
+  user_agent    String?  @db.Text
+  created_at    DateTime @default(now()) @db.Timestamptz
+
+  business Business? @relation(fields: [business_id], references: [id], onDelete: SetNull)
+  user     User?     @relation(fields: [user_id], references: [id], onDelete: SetNull)
+
+  @@index([business_id])
+  @@index([user_id])
+  @@index([event_type])
+  @@index([severity])
+  @@index([created_at])
+  @@map("security_events")
+}
+
+// ============================================
+// REPUTATION
+// ============================================
+
+model ReputationScore {
+  id                   String   @id @default(uuid()) @db.Uuid
+  business_id          String   @db.Uuid
+  user_id              String   @db.Uuid
+  role                 Role
+  payment_punctuality  Float    @default(0)
+  conversion_rate      Float    @default(0)
+  closure_rate         Float    @default(0)
+  avg_response_time    Int      @default(0)
+  total_orders         Int      @default(0)
+  completed_orders     Int      @default(0)
+  expired_orders       Int      @default(0)
+  disputed_settlements Int      @default(0)
+  calculated_at        DateTime @default(now()) @db.Timestamptz
+  created_at           DateTime @default(now()) @db.Timestamptz
+  updated_at           DateTime @updatedAt @db.Timestamptz
+
+  business Business @relation(fields: [business_id], references: [id], onDelete: Cascade)
+  user     User     @relation(fields: [user_id], references: [id], onDelete: Cascade)
+
+  @@unique([business_id, user_id, role])
+  @@index([business_id])
+  @@index([user_id])
+  @@map("reputation_scores")
+}
+// ============================================
+// AGENT LANDING PAGES & APPOINTMENTS
+// ============================================
+
+model AgentLanding {
+  id            String   @id @default(uuid()) @db.Uuid
+  user_id       String   @db.Uuid
+  slug          String   @unique @db.VarChar(64)
+  title         String   @db.VarChar(128)
+  bio           String?  @db.Text
+  avatar_url    String?  @db.VarChar(512)
+  cover_url     String?  @db.VarChar(512)
+  phone         String?  @db.VarChar(32)
+  whatsapp      String?  @db.VarChar(32)
+  email         String?  @db.VarChar(255)
+  is_active     Boolean  @default(true)
+  created_at    DateTime @default(now()) @db.Timestamptz
+  updated_at    DateTime @updatedAt @db.Timestamptz
+
+  user          User     @relation(fields: [user_id], references: [id], onDelete: Cascade)
+  promoted_items AgentPromotedItem[]
+  appointments  Appointment[]
+
+  @@index([slug])
+  @@index([user_id])
+  @@map("agent_landings")
+}
+
+model AgentPromotedItem {
+  id            String   @id @default(uuid()) @db.Uuid
+  landing_id    String   @db.Uuid
+  item_id       String   @db.Uuid
+  business_id   String   @db.Uuid
+  sort_order    Int      @default(0)
+  is_featured   Boolean  @default(false)
+  custom_title  String?  @db.VarChar(128)
+  custom_copy   String?  @db.Text
+  created_at    DateTime @default(now()) @db.Timestamptz
+
+  landing       AgentLanding @relation(fields: [landing_id], references: [id], onDelete: Cascade)
+  item          Item         @relation(fields: [item_id], references: [id], onDelete: Cascade)
+  business      Business     @relation(fields: [business_id], references: [id], onDelete: Cascade)
+
+  @@unique([landing_id, item_id])
+  @@index([landing_id])
+  @@index([item_id])
+  @@map("agent_promoted_items")
+}
+
+enum AppointmentStatus {
+  PENDING
+  CONFIRMED
+  CANCELLED
+  COMPLETED
+  NO_SHOW
+  AUTO_EXPIRED
+}
+
+enum AppointmentType {
+  SERVICE
+  TRIP
+  RESERVATION
+  CONSULTATION
+}
+
+model Appointment {
+  id              String            @id @default(uuid()) @db.Uuid
+  landing_id      String            @db.Uuid
+  agent_id        String            @db.Uuid
+  item_id         String?           @db.Uuid
+  business_id     String?           @db.Uuid
+  order_id        String?           @unique @db.Uuid
+
+  // Customer data
+  customer_name   String            @db.VarChar(128)
+  customer_phone  String            @db.VarChar(32)
+  customer_email  String?           @db.VarChar(255)
+  customer_notes  String?           @db.Text
+
+  // Appointment details
+  type            AppointmentType   @default(SERVICE)
+  title           String            @db.VarChar(128)
+  description     String?           @db.Text
+  scheduled_at    DateTime          @db.Timestamptz
+  duration_minutes Int              @default(60)
+  location        String?           @db.Text
+  meeting_link    String?           @db.VarChar(512)
+
+  // Status
+  status          AppointmentStatus @default(PENDING)
+  confirmed_at    DateTime?         @db.Timestamptz
+  cancelled_at    DateTime?         @db.Timestamptz
+  cancel_reason   String?           @db.Text
+  completed_at    DateTime?         @db.Timestamptz
+
+  // Dynamic fields (JSON for trip: origin, destination, passengers, etc.)
+  details         Json?
+
+  // Chat auto-delete
+  chat_thread_id  String?           @unique @db.Uuid
+  chat_expires_at DateTime?         @db.Timestamptz
+
+  created_at      DateTime          @default(now()) @db.Timestamptz
+  updated_at      DateTime          @updatedAt @db.Timestamptz
+
+  landing         AgentLanding @relation(fields: [landing_id], references: [id], onDelete: Cascade)
+  agent           User         @relation("AgentAppointments", fields: [agent_id], references: [id], onDelete: Cascade)
+  item            Item?        @relation(fields: [item_id], references: [id], onDelete: SetNull)
+  business        Business?    @relation(fields: [business_id], references: [id], onDelete: SetNull)
+  order           Order?       @relation(fields: [order_id], references: [id], onDelete: SetNull)
+  chat_thread     ChatThread?  @relation(fields: [chat_thread_id], references: [id], onDelete: SetNull)
+
+  @@index([landing_id])
+  @@index([agent_id])
+  @@index([status])
+  @@index([scheduled_at])
+  @@index([customer_phone])
+  @@map("appointments")
+}
+
+// ============================================
+// TRANSPORT DOMAIN (Bus Operations)
+// ============================================
+
+enum TripStatus {
+  SCHEDULED
+  BOARDING
+  IN_TRANSIT
+  TERMINAL_STOP
+  DELAYED
+  BREAKDOWN
+  TRANSFERRED
+  FINISHED
+  CANCELLED
+}
+
+enum BookingStatus {
+  RESERVED
+  BOARDED
+  ALIGHTED
+  NO_SHOW
+  CANCELLED
+  TRANSFERRED
+}
+
+enum CommissionType {
+  FIXED
+  PERCENTAGE
+}
+
+enum MessageTransport {
+  WEBSOCKET
+  BLE_OFFLINE
+  SMS_FALLBACK
+}
+
+enum MessageCategory {
+  BROADCAST
+  TERMINAL_ALERT
+  DIRECT_CHAT
+  PASSENGER_ACK
+}
+
+enum ReviewTargetType {
+  DRIVER
+  VEHICLE
+  AGENT
+  PASSENGER
+}
+
+// ============================================================================
+// USERS (extended)
+// ============================================================================
+// Note: User model already exists. Add these fields:
+// primary_role (already has role via BusinessMember, but add primary_role for transport)
+// avg_rating, total_reviews
+
+// ============================================================================
+// VEHICLES
+// ============================================================================
+
+model Vehicle {
+  id            String   @id @default(uuid()) @db.Uuid
+  driver_id     String   @db.Uuid
+  plate_number  String   @unique @db.VarChar(20)
+  model_name    String   @db.VarChar(80)
+  total_capacity Int     @default(0)
+  has_ac        Boolean  @default(true)
+  photo_url     String?  @db.VarChar(512)
+  avg_rating    Float    @default(5.0)
+  total_reviews Int      @default(0)
+  created_at    DateTime @default(now()) @db.Timestamptz
+  updated_at    DateTime @updatedAt @db.Timestamptz
+
+  driver        User     @relation("DriverVehicles", fields: [driver_id], references: [id], onDelete: Cascade)
+  trips         Trip[]
+
+  @@index([driver_id])
+  @@map("vehicles")
+}
+
+// ============================================================================
+// TRIPS
+// ============================================================================
+
+model Trip {
+  id                    String     @id @default(uuid()) @db.Uuid
+  driver_id             String     @db.Uuid
+  assistant_id          String?    @db.Uuid
+  vehicle_id            String     @db.Uuid
+  origin_name           String     @db.VarChar(100)
+  destination_name      String     @db.VarChar(100)
+  departure_time        DateTime   @db.Timestamptz
+  estimated_arrival     DateTime?  @db.Timestamptz
+  total_capacity        Int
+  base_price            Int        // Minor units
+  currency              Currency   @default(CUP)
+  status                TripStatus @default(SCHEDULED)
+  ble_session_key       String     @db.VarChar(64)
+  transferred_to_trip_id String?   @db.Uuid
+  current_lat           Float?
+  current_lng           Float?
+  last_gps_at           DateTime?  @db.Timestamptz
+  created_at            DateTime   @default(now()) @db.Timestamptz
+  updated_at            DateTime   @updatedAt @db.Timestamptz
+
+  driver                User       @relation("DriverTrips", fields: [driver_id], references: [id])
+  assistant             User?      @relation("AssistantTrips", fields: [assistant_id], references: [id])
+  vehicle               Vehicle    @relation(fields: [vehicle_id], references: [id])
+  transferred_to        Trip?      @relation("TripTransfer", fields: [transferred_to_trip_id], references: [id])
+  transfers_from        Trip[]     @relation("TripTransfer")
+  stops                 TripStop[]
+  events                TripEvent[]
+  bookings              Booking[]
+  parcels               Parcel[]
+  messages              TripMessage[]
+  reviews               TripReview[]
+  agent_permissions     TripAgentPermission[]
+  commission_entries    CommissionLedger[]
+
+  @@index([driver_id])
+  @@index([driver_id, status])
+  @@index([departure_time])
+  @@map("trips")
+}
+
+model TripStop {
+  id              String   @id @default(uuid()) @db.Uuid
+  trip_id         String   @db.Uuid
+  stop_order      Int
+  stop_name       String   @db.VarChar(100)
+  lat             Float?
+  lng             Float?
+  segment_price   Int?     // Minor units
+  estimated_arrival DateTime? @db.Timestamptz
+  actual_arrival  DateTime? @db.Timestamptz
+  actual_departure DateTime? @db.Timestamptz
+  is_terminal_break Boolean @default(false)
+
+  trip            Trip     @relation(fields: [trip_id], references: [id], onDelete: Cascade)
+  bookings_origin Booking[] @relation("BookingOrigin")
+  bookings_destination Booking[] @relation("BookingDestination")
+  parcels_delivery Parcel[]
+
+  @@unique([trip_id, stop_order])
+  @@index([trip_id])
+  @@map("trip_stops")
+}
+
+model TripEvent {
+  id          String   @id @default(uuid()) @db.Uuid
+  trip_id     String   @db.Uuid
+  reported_by String   @db.Uuid
+  event_type  String   @db.VarChar(40)  // stop_arrived, break_started, departure_warning, breakdown, transfer_completed
+  description String?  @db.Text
+  lat         Float?
+  lng         Float?
+  created_at  DateTime @default(now()) @db.Timestamptz
+
+  trip        Trip     @relation(fields: [trip_id], references: [id], onDelete: Cascade)
+  reporter    User     @relation("TripEventReporter", fields: [reported_by], references: [id])
+
+  @@index([trip_id])
+  @@index([trip_id, created_at])
+  @@map("trip_events")
+}
+
+// ============================================================================
+// AGENT NETWORK (N:M)
+// ============================================================================
+
+model AgentNetworkLink {
+  id                    String          @id @default(uuid()) @db.Uuid
+  driver_id             String          @db.Uuid
+  parent_user_id        String          @db.Uuid
+  agent_id              String          @db.Uuid
+  hierarchy_level       Int             @default(1)
+  default_comm_type     CommissionType  @default(FIXED)
+  default_comm_value    Int             @default(0)  // Minor units
+  default_parcel_comm_value Int         @default(0)  // Minor units
+  is_active             Boolean         @default(true)
+  created_at            DateTime        @default(now()) @db.Timestamptz
+
+  driver                User            @relation("DriverAgentLinks", fields: [driver_id], references: [id], onDelete: Cascade)
+  parent                User            @relation("ParentAgentLinks", fields: [parent_user_id], references: [id], onDelete: Cascade)
+  agent                 User            @relation("AgentLinks", fields: [agent_id], references: [id], onDelete: Cascade)
+
+  @@unique([driver_id, parent_user_id, agent_id])
+  @@index([driver_id])
+  @@index([agent_id])
+  @@map("agent_network_links")
+}
+
+model TripAgentPermission {
+  id              String          @id @default(uuid()) @db.Uuid
+  trip_id         String          @db.Uuid
+  parent_user_id  String          @db.Uuid
+  agent_id        String          @db.Uuid
+  hierarchy_level Int             @default(1)
+  comm_type       CommissionType  @default(FIXED)
+  comm_value      Int             @default(0)  // Minor units
+  parcel_comm_value Int           @default(0)  // Minor units
+  created_at      DateTime        @default(now()) @db.Timestamptz
+
+  trip            Trip            @relation(fields: [trip_id], references: [id], onDelete: Cascade)
+  parent          User            @relation("TripAgentParent", fields: [parent_user_id], references: [id])
+  agent           User            @relation("TripAgentAgent", fields: [agent_id], references: [id])
+
+  @@unique([trip_id, agent_id])
+  @@index([trip_id])
+  @@index([agent_id])
+  @@map("trip_agent_permissions")
+}
+
+// ============================================================================
+// BOOKINGS (Reservas de Capacidad)
+// ============================================================================
+
+model Booking {
+  id                  String        @id @default(uuid()) @db.Uuid
+  ticket_code         String        @unique @db.VarChar(12)
+  trip_id             String        @db.Uuid
+  passenger_user_id   String?       @db.Uuid
+  sold_by_user_id     String        @db.Uuid
+  passenger_name      String        @db.VarChar(120)
+  passenger_phone     String        @db.VarChar(25)
+  has_app_installed   Boolean       @default(false)
+  boarding_stop_id    String?       @db.Uuid
+  alighting_stop_id   String?       @db.Uuid
+  exact_dropoff_note  String?       @db.VarChar(180)
+  agreed_price        Int           // Minor units
+  amount_collected    Int           @default(0)  // Minor units
+  collected_by_user_id String?      @db.Uuid
+  status              BookingStatus @default(RESERVED)
+  boarded_at          DateTime?     @db.Timestamptz
+  boarded_lat         Float?
+  boarded_lng         Float?
+  alighted_at         DateTime?     @db.Timestamptz
+  client_sync_id      String?       @unique @db.Uuid
+  created_at          DateTime      @default(now()) @db.Timestamptz
+  updated_at          DateTime      @updatedAt @db.Timestamptz
+
+  trip                Trip          @relation(fields: [trip_id], references: [id], onDelete: Cascade)
+  passenger           User?         @relation("PassengerBookings", fields: [passenger_user_id], references: [id])
+  sold_by             User          @relation("SoldByBookings", fields: [sold_by_user_id], references: [id])
+  collector           User?         @relation("CollectedByBookings", fields: [collected_by_user_id], references: [id])
+  boarding_stop       TripStop?     @relation("BookingOrigin", fields: [boarding_stop_id], references: [id])
+  alighting_stop      TripStop?     @relation("BookingDestination", fields: [alighting_stop_id], references: [id])
+  messages            TripMessage[]
+  reviews             TripReview[]
+  commission_entries  CommissionLedger[]
+  alerts              TerminalAlertAck[]
+
+  @@index([trip_id])
+  @@index([trip_id, status])
+  @@index([sold_by_user_id])
+  @@index([passenger_phone])
+  @@index([ticket_code])
+  @@map("bookings")
+}
+
+// ============================================================================
+// PARCELS (Encomiendas)
+// ============================================================================
+
+model Parcel {
+  id               String   @id @default(uuid()) @db.Uuid
+  tracking_code    String   @unique @db.VarChar(12)
+  trip_id          String   @db.Uuid
+  sold_by_user_id  String   @db.Uuid
+  sender_name      String   @db.VarChar(120)
+  sender_phone     String   @db.VarChar(25)
+  receiver_name    String   @db.VarChar(120)
+  receiver_phone   String   @db.VarChar(25)
+  delivery_stop_id String?  @db.Uuid
+  delivery_note    String?  @db.VarChar(180)
+  description      String   @db.VarChar(200)
+  photo_url        String?  @db.VarChar(512)
+  fee_amount       Int      // Minor units
+  is_paid          Boolean  @default(false)
+  status           String   @default("in_custody") @db.VarChar(25)  // pending, in_custody, delivered, transferred
+  delivered_at     DateTime? @db.Timestamptz
+  client_sync_id   String?  @unique @db.Uuid
+  created_at       DateTime @default(now()) @db.Timestamptz
+
+  trip             Trip     @relation(fields: [trip_id], references: [id], onDelete: Cascade)
+  sold_by          User     @relation("SoldByParcels", fields: [sold_by_user_id], references: [id])
+  delivery_stop    TripStop? @relation(fields: [delivery_stop_id], references: [id])
+  commission_entries CommissionLedger[]
+
+  @@index([trip_id])
+  @@index([trip_id, status])
+  @@index([sold_by_user_id])
+  @@index([tracking_code])
+  @@map("parcels")
+}
+
+// ============================================================================
+// COMMISSION LEDGER
+// ============================================================================
+
+model CommissionLedger {
+  id                   String   @id @default(uuid()) @db.Uuid
+  trip_id              String   @db.Uuid
+  booking_id           String?  @db.Uuid
+  parcel_id            String?  @db.Uuid
+  payer_user_id        String   @db.Uuid
+  beneficiary_user_id  String   @db.Uuid
+  hierarchy_level      Int
+  gross_commission     Int      // Minor units
+  ceded_to_subagents   Int      @default(0)  // Minor units
+  net_retained         Int      // Minor units
+  settlement_status    String   @default("pending") @db.VarChar(20)  // pending, settled
+  settled_at           DateTime? @db.Timestamptz
+  created_at           DateTime @default(now()) @db.Timestamptz
+
+  trip                 Trip     @relation(fields: [trip_id], references: [id], onDelete: Cascade)
+  booking              Booking? @relation(fields: [booking_id], references: [id], onDelete: Cascade)
+  parcel               Parcel?  @relation(fields: [parcel_id], references: [id], onDelete: Cascade)
+  payer                User     @relation("CommissionPayer", fields: [payer_user_id], references: [id])
+  beneficiary          User     @relation("CommissionBeneficiary", fields: [beneficiary_user_id], references: [id])
+
+  @@index([trip_id])
+  @@index([beneficiary_user_id])
+  @@index([settlement_status])
+  @@map("commission_ledger")
+}
+
+// ============================================================================
+// TRIP MESSAGES (Chat + BLE)
+// ============================================================================
+
+model TripMessage {
+  id              String           @id @default(uuid()) @db.Uuid
+  trip_id         String           @db.Uuid
+  sender_id       String           @db.Uuid
+  recipient_id    String?          @db.Uuid
+  booking_id      String?          @db.Uuid
+  category        MessageCategory  @default(DIRECT_CHAT)
+  transport       MessageTransport @default(WEBSOCKET)
+  content         String           @db.Text
+  countdown_seconds Int?
+  client_sync_id  String?          @unique @db.Uuid
+  created_at      DateTime         @default(now()) @db.Timestamptz
+
+  trip            Trip             @relation(fields: [trip_id], references: [id], onDelete: Cascade)
+  sender          User             @relation("TripMessageSender", fields: [sender_id], references: [id])
+  recipient       User?            @relation("TripMessageRecipient", fields: [recipient_id], references: [id])
+  booking         Booking?         @relation(fields: [booking_id], references: [id])
+
+  @@index([trip_id])
+  @@index([trip_id, created_at])
+  @@index([sender_id])
+  terminal_alert_acks TerminalAlertAck[]
+  @@map("trip_messages")
+}
+
+model TerminalAlertAck {
+  id          String           @id @default(uuid()) @db.Uuid
+  message_id  String           @db.Uuid
+  booking_id  String           @db.Uuid
+  ack_status  String           @db.VarChar(30)  // read, on_my_way, on_board
+  transport   MessageTransport @default(WEBSOCKET)
+  responded_at DateTime        @default(now()) @db.Timestamptz
+
+  message     TripMessage      @relation(fields: [message_id], references: [id], onDelete: Cascade)
+  booking     Booking          @relation(fields: [booking_id], references: [id], onDelete: Cascade)
+
+  @@unique([message_id, booking_id])
+  @@index([message_id])
+  @@map("terminal_alert_acks")
+}
+
+// ============================================================================
+// REVIEWS 360
+// ============================================================================
+
+model TripReview {
+  id          String           @id @default(uuid()) @db.Uuid
+  trip_id     String           @db.Uuid
+  booking_id  String?          @db.Uuid
+  reviewer_id String           @db.Uuid
+  target_type ReviewTargetType
+  target_id   String           @db.Uuid
+  rating      Int              // 1-5
+  tags        String[]         @default([])
+  comment     String?          @db.VarChar(300)
+  created_at  DateTime         @default(now()) @db.Timestamptz
+
+  trip        Trip             @relation(fields: [trip_id], references: [id], onDelete: Cascade)
+  booking     Booking?         @relation(fields: [booking_id], references: [id])
+  reviewer    User             @relation("TripReviewer", fields: [reviewer_id], references: [id])
+
+  @@unique([trip_id, reviewer_id, target_type, target_id])
+  @@index([trip_id])
+  @@index([target_id])
+  @@map("trip_reviews")
+}
+
+// ============================================================================
+// OPERATOR SUBSCRIPTIONS (SaaS)
+// ============================================================================
+
+model OperatorSubscription {
+  id               String   @id @default(uuid()) @db.Uuid
+  driver_id        String   @db.Uuid
+  plan_name        String   @default("standard") @db.VarChar(50)
+  monthly_fee      Int      @default(0)  // Minor units
+  per_passenger_fee Int     @default(0)  // Minor units
+  prepaid_balance  Int      @default(0)  // Minor units
+  status           String   @default("active") @db.VarChar(20)  // active, past_due, suspended
+  valid_until      DateTime @db.Timestamptz
+  created_at       DateTime @default(now()) @db.Timestamptz
+
+  driver           User     @relation("DriverSubscription", fields: [driver_id], references: [id], onDelete: Cascade)
+
+  @@index([driver_id])
+  @@index([status])
+  @@map("operator_subscriptions")
+}
+
