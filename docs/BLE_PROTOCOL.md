@@ -2,7 +2,7 @@
 
 > Validación de abordaje offline entre chófer y pasajero.
 >
-> **Estado:** `Planned`. No hay implementación en `apps/mobile-app/`. Este documento define el contrato objetivo.
+> **Estado:** `Planificado` para la Etapa 4/5. No hay implementación en `apps/mobile-app/`. Este documento define el contrato objetivo.
 
 ---
 
@@ -66,15 +66,15 @@ Al comprar el boleto, el backend entrega por HTTPS:
 
 ```json
 {
-  "ticketCode": "ABC123",
-  "tripId": "uuid",
-  "bleSessionKey": "base64-32-bytes",
-  "bleExpiresAt": "2026-12-01T12:00:00Z"
+  "ticket_code": "ABC123",
+  "trip_id": "uuid",
+  "ble_session_key": "base64-32-bytes",
+  "ble_expires_at": "2026-12-01T12:00:00Z"
 }
 ```
 
-- `ble_session_key` se almacena en `trips.ble_session_key` y se entrega solo al pasajero con boleto válido.
-- La clave es por viaje y rota al iniciar `BOARDING`.
+- `ble_session_key` se almacena cifrada en el servidor y se entrega solo al pasajero con boleto válido.
+- La clave es por viaje y rota al iniciar `boarding`.
 - El pasajero la guarda en `flutter_secure_storage`; nunca en logs.
 
 ---
@@ -93,9 +93,9 @@ validatePayload = AES-GCM(
   nonce = random4 || counter8,
   aad = tripHash || ticketCode,
   plaintext = {
-    ticketCode,
-    deviceTimestamp,
-    passengerNameHash
+    ticket_code,
+    device_timestamp,
+    passenger_name_hash
   }
 )
 ```
@@ -121,8 +121,8 @@ PASajero (Central)                     CHÓFER (Peripheral)
       │──────────────────────────────────────▶│
       │                                       │ 4. Descifra
       │                                       │ 5. Busca ticket en manifiesto local
-      │                                       │ 6. Verifica estado RESERVED
-      │                                       │ 7. Marca BOARDED local
+      │                                       │ 6. Verifica estado reserved
+      │                                       │ 7. Marca boarded local
       │◀──── ACK cifrado (ok/denied) ─────────│
       │                                       │
       │ 8. Guarda ACK para sync               │ 8. Encola evento para sync
@@ -136,8 +136,8 @@ PASajero (Central)                     CHÓFER (Peripheral)
 | `ALREADY_BOARDED` | Ya estaba abordado | Mostrar “Ya abordaste” |
 | `NOT_FOUND` | Ticket no está en el manifiesto | Contactar al vendedor |
 | `WRONG_TRIP` | Ticket de otro viaje | Verificar viaje |
-| `CANCELLED` | Boleto cancelado | Contactar al vendedor |
-| `EXPIRED` | Sesión BLE vencida | Pedir nuevo QR |
+| `cancelled` | Boleto cancelado | Contactar al vendedor |
+| `expired` | Sesión BLE vencida | Pedir nuevo QR |
 | `REPLAY` | Counter repetido | Reintentar conexión |
 
 ---
@@ -148,18 +148,18 @@ Antes de salir, el chófer descarga:
 
 ```json
 {
-  "tripId": "uuid",
-  "ticketCodes": ["ABC123", "DEF456"],
+  "trip_id": "uuid",
+  "ticket_codes": ["ABC123", "DEF456"],
   "bookings": [
     {
-      "ticketCode": "ABC123",
-      "passengerName": "Ana P.",
-      "boardingStopId": "uuid",
-      "alightingStopId": "uuid",
-      "status": "RESERVED"
+      "ticket_code": "ABC123",
+      "passenger_name": "Ana P.",
+      "boarding_stop_id": "uuid",
+      "alighting_stop_id": "uuid",
+      "status": "reserved"
     }
   ],
-  "syncedAt": "2026-12-01T07:55:00Z"
+  "synced_at": "2026-12-01T07:55:00Z"
 }
 ```
 
@@ -176,7 +176,7 @@ Antes de salir, el chófer descarga:
 | Suplantación de viaje | `tripHash` en advertising + `ble_session_key` |
 | Replay de validación | Counter monótono + timestamp |
 | Eavesdropping | AES-GCM; sin clave no se lee |
-| Ticket compartido | Un `ticket_code` solo pasa a `BOARDED` una vez |
+| Ticket compartido | Un `ticket_code` solo pasa a `boarded` una vez |
 | Chófer falso | El pasajero verifica `tripHash` y `ticketCode` |
 | Fuerza bruta de códigos | Códigos de 12 chars + rate limit de conexión |
 
@@ -206,14 +206,14 @@ Antes de salir, el chófer descarga:
 ## 11. Estado de Implementación
 
 | Componente | Estado |
-|------------|--------|
-| `trips.ble_session_key` en schema | ✅ |
-| Entrega de clave por HTTPS | 🔲 |
-| GATT server (Flutter) | 🔲 |
-| GATT client (Flutter) | 🔲 |
-| Manifiesto local en Drift | 🔲 |
-| Cifrado AES-GCM | 🔲 |
-| Tests en dispositivos | 🔲 |
+|---|---|
+| `ble_session_key` cifrada en servidor | 🔲 Etapa 4 |
+| Entrega de clave por HTTPS | 🔲 Etapa 4 |
+| GATT server (Flutter) | 🔲 Etapa 4 |
+| GATT client (Flutter) | 🔲 Etapa 4 |
+| Manifiesto local en Drift | 🔲 Etapa 5 |
+| Cifrado AES-GCM | 🔲 Etapa 4 |
+| Tests en dispositivos | 🔲 Etapa 7 |
 
 ---
 
@@ -223,10 +223,10 @@ Antes de salir, el chófer descarga:
 2. Integración: dos dispositivos reales, sin red.
 3. Caos: matar la app del chófer a mitad de validación.
 4. Seguridad: intento de validar con clave de otro viaje.
-5. Regresión: sync posterior reconcilia `BOARDED`.
+5. Regresión: sync posterior reconcilia `boarded`.
 
 ---
 
-**Última actualización**: 2026-11-29
-**Versión**: 1.0.0 (diseño)
+**Última actualización**: 2026-12-02
+**Versión**: 2.0.0 (diseño)
 **Owner**: Mobile Lead — NEXORED

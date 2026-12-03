@@ -1,353 +1,391 @@
-# NEXORED — Plan de Implementación para lo Pendiente
+# NEXORED — Plan de Implementación Atómico
 
-> **Documento de Planificación (Pre-Implementación)**
-> Versión: 1.0.0 | Fecha: 2026-11-29
-
----
-
-## 1. Estado Actual del Proyecto
-
-### Backend (NestJS) — 95% Completo
-
-| Módulo | Endpoints | Tests | Estado |
-|--------|-----------|-------|--------|
-| Auth | 7 | E2E | ✅ |
-| Business | 8 | — | ✅ |
-| Items | 8 | — | ✅ |
-| Orders | 9 | — | ✅ |
-| Wallet | 10 | — | ✅ |
-| Chat | 6 | — | ✅ |
-| Realtime | — | — | ✅ |
-| Storage | 3 | — | ✅ |
-| Health | 3 | — | ✅ |
-| PDF | 1 | — | ✅ |
-| Public | 1 | — | ✅ |
-| AgentLanding | 15 | — | ✅ |
-| Trips | 20+ | — | ✅ |
-| Bookings | 8 | — | ✅ |
-| Agents | 12 | — | ✅ |
-| Commissions | 5 | — | ✅ |
-| TripMessages | 6 | — | ✅ |
-| Notifications | 5 | — | ✅ |
-| Sync | 2 | — | ✅ |
-| Gps | 3 | — | ✅ |
-| Parcels | 7 | — | ✅ |
-| Reviews | 3 | — | ✅ |
-| Transfers | 2 | — | ✅ |
-| Copilot | 4 | — | ✅ |
-
-**Total: 130+ endpoints, 11 módulos de transporte, typecheck 0 errores, build exitoso**
-
-### Frontend — 40% Completo
-
-| App | Páginas | Estado |
-|-----|---------|--------|
-| PWA (Next.js) | 5 (ticket, history, landing, passenger, root) | 🟡 Base |
-| Admin Panel (Next.js) | 1 (dashboard stub) | 🔲 Stub |
-| Mobile (Flutter) | Stubs only | 🔲 No implementado |
+> Backlog accionable del backend Go. Sustituye el plan anterior que declaraba "backend 95 %".
+>
+> Versión: 2.0.0 | Fecha: 2026-12-02
+> Etapas: ver [`ROADMAP.md`](ROADMAP.md). Reglas: ver [`AGENTS.md`](../AGENTS.md).
 
 ---
 
-## 2. Lo que Falta por Implementar
+## 1. Estado de Partida
 
-### Grupo A: Mobile App (Flutter) — 6-8 semanas
+| Elemento | Estado |
+|---|---|
+| Backend Go | No existe (`go.mod` ausente) |
+| Backend NestJS | Legado congelado, ~130 rutas, 5 specs + 1 e2e |
+| Contratos OpenAPI | No existen como archivo |
+| Ledger informativo | No existe |
+| Observabilidad | No existe |
+| Documentación | Reescrita para Go + VictoriaMetrics |
 
-#### A1. Base de Datos Drift (SQLite) — Semana 1
-- [ ] Crear tablas Drift para todas las entidades de transporte
-- [ ] Crear DAOs para trips, bookings, parcels, messages, sync_queue
-- [ ] Implementar migraciones de schema (version 1 → 2)
-- [ ] Tests con base de datos in-memory
-
-#### A2. Pantallas de Chófer — Semana 2-3
-- [x] `DriverCabinHost` — Cabina operativa (abordaje, cobro, paradas, alertas, chat) ✅
-- [ ] `TripCreator` — Creación de rutas y viajes (origen, destino, paradas, capacidad, precio, agentes)
-- [ ] `BoardingScanner` — Escaneo QR de pasajeros (Mobile Scanner)
-- [ ] `ParcelRegistration` — Registro de encomiendas (foto, remitente, destinatario, parada)
-- [ ] `TripManifest` — Manifiesto de pasajeros y encomiendas
-- [ ] `IncidentReport` — Reporte de incidencias (rotura, retraso, desvío)
-
-#### A3. Pantallas de Ayudante/Cobrador — Semana 3
-- [ ] `AssistantHost` — Vista del ayudante (abordaje, cobro, encomiendas, alertas, chat)
-- [ ] `PassengerList` — Lista de pasajeros con acciones rápidas
-- [ ] `StopTimeline` — Línea de tiempo de paradas
-
-#### A4. Pantallas de Agente — Semana 4
-- [ ] `AgentControlTowerHost` — Dashboard multi-chófer con filtros
-- [ ] `TripDetailView` — Vender cupo, mis pasajeros, mapa
-- [ ] `AgentCommissionsView` — Balance, subagentes, comisiones
-- [ ] `QuickSell` — Venta rápida (15 segundos por cupo)
-
-#### A5. Pantallas de Pasajero — Semana 4-5
-- [ ] `PassengerActiveTripsHost` — Boleto + tracking + chat
-- [ ] `TicketView` — QR gigante + estado + mapa
-- [ ] `TerminalAlertView` — Alertas con cuenta regresiva
-- [ ] `RatingScreen` — Calificación 360° post-viaje
-
-#### A6. BLE Layer — Semana 5-6
-- [ ] Agregar `flutter_blue_plus` y `ble_peripheral`
-- [ ] Implementar `BleAdvertiser` (chófer = Peripheral/GATT Server)
-- [ ] Implementar `BleScanner` (pasajero = Central/Client)
-- [ ] Protocolo de anuncios BLE (Advertising payload < 60 bytes)
-- [ ] Cifrado por viaje (AES-128/ChaCha20 con `ble_session_key`)
-- [ ] Chat directo 1 a 1 sobre BLE GATT (máx 180 bytes/paquete)
-- [ ] Check-in/validación de abordaje por BLE (token HMAC)
-- [ ] Modo Low Power / Balanced según estado del viaje
-- [ ] Tests BLE en device lab
-
-#### A7. Offline Sync Engine — Semana 6-7
-- [ ] Crear tabla `sync_outbox` en Drift
-- [ ] Implementar `SyncEngine` (dedicated isolate)
-- [ ] Implementar Store & Forward (SQLite → PostgreSQL batch)
-- [ ] Implementar dedup por `client_sync_id`
-- [ ] Implementar reconciliación de conflictos (server-wins para finanzas, LWW para chat)
-- [ ] Implementar cierre de sesión con verificación de sync pendiente
-- [ ] Tests: Sync offline→online, dedup, conflict resolution
-
-#### A8. GPS Tracking (Mobile) — Semana 7
-- [ ] Integrar geolocator en Flutter
-- [ ] Implementar envío de GPS pings al backend
-- [ ] Implementar tracking en mapa (flutter_map o google_maps_flutter)
-- [ ] Implementar bloqueo de teclado del chófer a >10 km/h
-- [ ] Tests: GPS accuracy, batería
-
-### Grupo B: Admin Panel (Next.js) — 3-4 semanas
-
-#### B1. Scaffold y Layout — Semana 1
-- [ ] Configurar Next.js 14 + Tailwind + shadcn/ui
-- [ ] Sidebar navigation + header + content area
-- [ ] Auth guard (login → dashboard)
-- [ ] Socket.io client para realtime
-
-#### B2. Dashboard en Vivo — Semana 1-2
-- [ ] Mapa con ómnibus en vivo (Mapbox/Leaflet)
-- [ ] Métricas en tiempo real (viajes activos, pasajeros, ocupación)
-- [ ] Alertas críticas (averías, retrasos)
-- [ ] Lista de viajes activos
-
-#### B3. Gestión de Viajes — Semana 2
-- [ ] CRUD de viajes (crear, editar, cancelar)
-- [ ] Gestión de rutas y paradas
-- [ ] Gestión de vehículos
-- [ ] Asignación de agentes y comisiones
-
-#### B4. Gestión de Agentes — Semana 2-3
-- [ ] Árbol de agentes N:M (visualización jerárquica)
-- [ ] Comisiones por viaje y por agente
-- [ ] Liquidaciones (lista, confirmar, disputar)
-- [ ] Gestión de subagentes
-
-#### B5. Reportes — Semana 3
-- [ ] Reportes de liquidación (por viaje, por agente, por período)
-- [ ] Métricas de ocupación y puntualidad
-- [ ] Ratings 360° summary
-- [ ] Exportación a PDF/CSV
-
-#### B6. Configuración — Semana 3-4
-- [ ] Gestión de suscripciones SaaS
-- [ ] Perfil del operador
-- [ ] Preferencias de notificación
-- [ ] Configuración de comisiones por defecto
-
-### Grupo C: PWA Pasajero (Next.js) — 2-3 semanas
-
-#### C1. Boleto Digital — Semana 1
-- [ ] Página `/passenger` — Boleto QR gigante + estado
-- [ ] Página `/passenger/track/:tripId` — Mapa en vivo
-- [ ] Página `/passenger/chat/:tripId` — Chat con tripulación
-- [ ] Alertas de terminal con cuenta regresiva
-- [ ] Calificación post-viaje
-
-#### C2. Offline Básico — Semana 1-2
-- [ ] Service Worker cache de boleto activo
-- [ ] IndexedDB para datos del viaje
-- [ ] Modo offline (visualización sin red)
-
-#### C3. Chat Privado — Semana 2
-- [ ] Chat 1 a 1 con tripulación
-- [ ] Botones de respuesta rápida
-- [ ] Indicador de transporte (online/offline/BLE)
-
-### Grupo D: Backend — Deuda Técnica y Mejoras — 2-3 semanas
-
-#### D1. RLS (Row-Level Security) — Semana 1
-- [ ] Migración con políticas RLS para todas las tablas tenant
-- [ ] Función `current_business_id()` en PostgreSQL
-- [ ] `SET LOCAL app.current_business_id` en middleware
-- [ ] Tests de aislamiento multi-tenant
-
-#### D2. Corrección de Prisma Extension — Semana 1
-- [ ] Asignar instancia extendida a `PrismaService`
-- [ ] Migrar de singleton a `AsyncLocalStorage`
-- [ ] Tests de concurrencia
-
-#### D3. BusinessScopeGuard — Semana 1
-- [ ] Solo path param (eliminar body/query)
-- [ ] Logger estructurado (eliminar console.log)
-- [ ] Tests de bypass
-
-#### D4. Role.SYSTEM — Semana 1
-- [ ] Agregar `SYSTEM` al enum Prisma `Role`
-- [ ] Migración de enum
-- [ ] Actualizar `expire()` en OrderStateMachine
-
-#### D5. Wallet.holdAmount — Semana 1
-- [ ] Corregir: solo mover a `held_balance`, no decrementar `balance`
-- [ ] Tests de availableBalance
-
-#### D6. ChatGateway CORS — Semana 1
-- [ ] Reemplazar `origin: '*'` con allowlist
-- [ ] Validar namespace dinámico
-- [ ] Tests de conexión cruzada
-
-#### D7. PWA Tokens — Semana 2
-- [ ] Migrar de `localStorage` a cookie HttpOnly
-- [ ] Access token en memoria
-- [ ] Refresh token en cookie Secure
-
-#### D8. get_subordinate_agents() — Semana 2
-- [ ] Migración SQL de la función recursiva
-- [ ] Tests de privacidad jerárquica
-
-### Grupo E: Testing — 2-3 semanas
-
-#### E1. Unit Tests (Backend) — Semana 1-2
-- [ ] TripsService (≥90% coverage)
-- [ ] BookingsService (≥90% coverage)
-- [ ] AgentsService (≥90% coverage)
-- [ ] CommissionsService (≥90% coverage)
-- [ ] TripMessagesService (≥90% coverage)
-- [ ] NotificationsService (≥90% coverage)
-- [ ] SyncService (≥90% coverage)
-- [ ] GpsService (≥90% coverage)
-- [ ] ParcelsService (≥90% coverage)
-- [ ] ReviewsService (≥90% coverage)
-- [ ] TransfersService (≥90% coverage)
-- [ ] CopilotService (≥90% coverage)
-
-#### E2. E2E Tests (Backend) — Semana 2-3
-- [ ] Viaje completo (publicar → vender → abordar → terminar)
-- [ ] Comisiones en cascada (verificación de suma)
-- [ ] Transbordo (migración atómica)
-- [ ] Sync offline (dedup, conflict resolution)
-- [ ] Aislamiento multi-tenant (cross-tenant access denied)
-- [ ] BLE sync (mock)
-
-#### E3. Mobile Tests (Flutter) — Semana 2-3
-- [ ] Widget tests: Scanner, Wallet, OrderDetail, Cabina
-- [ ] Integration tests: offline→online sync
-- [ ] Drift: in-memory database para DAOs
-
-#### E4. PWA Tests — Semana 3
-- [ ] Playwright: magic link, ticket offline, historial OTP
-- [ ] Lighthouse CI: PWA score ≥ 90
-
-### Grupo F: Deploy — 1-2 semanas
-
-#### F1. Docker Production — Semana 1
-- [ ] Multi-stage builds para backend + PWA + admin-panel
-- [ ] Imágenes Docker con usuario no-root
-- [ ] Health checks en todos los servicios
-- [ ] Docker Compose production override
-
-#### F2. CI/CD — Semana 1
-- [ ] GitHub Actions: lint → typecheck → test → build → security → deploy
-- [ ] Testcontainers para PostgreSQL/PostGIS + Redis
-- [ ] Trivy vulnerability scanning
-- [ ] Deploy a staging (push a develop)
-- [ ] Deploy a producción (tag v*, manual approval)
-
-#### F3. Producción — Semana 2
-- [ ] Configurar secrets (Doppler/1Password/Vault)
-- [ ] Configurar dominio y SSL (Let's Encrypt)
-- [ ] Configurar monitoring (Prometheus + Grafana)
-- [ ] Configurar logging (pino + Loki)
-- [ ] Configurar backups (PostgreSQL daily dumps)
-- [ ] Deploy a staging
-- [ ] Deploy a producción
+**Decisión:** reescritura limpia. No se porta código NestJS; se usan sus contratos y su esquema como referencia.
 
 ---
 
-## 3. Matriz de Dependencias
+## 2. Etapa 0 — Reset y Contratos
 
-```
-Grupo A (Mobile)     ──→ Grupo E (Testing)
-Grupo B (Admin)      ──→ Grupo E (Testing)
-Grupo C (PWA)        ──→ Grupo E (Testing)
-Grupo D (Backend)    ──→ Grupo E (Testing)
-Grupo E (Testing)    ──→ Grupo F (Deploy)
-```
+> **Estado 2026-12-03:** T0.1 implementado y verificado; **pendiente de validación humana**. No marcar como completado hasta el visto bueno.
 
-### Paralelización
+### T0.1 — Scaffold del backend
 
-| Semana | Grupo A | Grupo B | Grupo C | Grupo D | Grupo E | Grupo F |
-|--------|---------|---------|---------|---------|---------|---------|
-| 1 | A1, A2 | B1 | C1 | D1, D2, D3 | — | — |
-| 2 | A3, A4 | B2, B3 | C2 | D4, D5, D6 | E1 (start) | — |
-| 3 | A5, A6 | B4, B5 | C3 | D7, D8 | E1 (cont) | — |
-| 4 | A7, A8 | B6 | — | — | E2, E3 | — |
-| 5 | — | — | — | — | E4 | F1, F2 |
-| 6 | — | — | — | — | — | F3 |
+- [ ] Resolver ubicación del legado NestJS (propuesta: mover `apps/backend/` a `legacy/nestjs-backend/`). Requiere aprobación humana.
+- [ ] Crear `apps/backend/go.mod` (`module github.com/yonerloyinza/nexored/backend`).
+- [ ] Crear layout `cmd/api`, `cmd/worker`, `internal/platform`, `api/`, `migrations/`, `test/`.
+- [ ] Crear `Makefile` con `build`, `test`, `lint`, `migrate`, `run`.
+- [ ] Crear `.golangci.yml`.
+- [ ] Crear `Dockerfile` multi-stage.
+- [ ] `go build ./...` pasa con un `main.go` mínimo.
 
-**Duración total: 6 semanas** (después de Fases 1-5)
+**Archivos:** `apps/backend/go.mod`, `apps/backend/cmd/api/main.go`, `apps/backend/Makefile`, `apps/backend/.golangci.yml`, `apps/backend/Dockerfile`.
 
----
+### T0.2 — OpenAPI v1
 
-## 4. Priorización
+- [ ] Crear `apps/backend/api/openapi.yaml` con los recursos de `API_SPEC.md`.
+- [ ] Definir esquemas de error, paginación, auth e idempotencia.
+- [ ] Validar con `spectral`.
+- [ ] Generar tipos con `oapi-codegen`.
+- [ ] Test que compara rutas registradas vs contrato.
 
-### P0 (Crítico para producción)
-1. Grupo D (deuda técnica backend)
-2. Grupo A (mobile screens + offline sync)
-3. Grupo E (tests)
+**Criterio:** `make openapi-lint` y `make openapi-generate` verdes.
 
-### P1 (Importante)
-4. Grupo B (admin panel)
-5. Grupo C (passenger web PWA)
-6. Grupo F (deploy)
+### T0.3 — Matriz de roles y scopes
 
-### P2 (Deseable)
-7. BLE Layer (Flutter)
-8. Copilot/Assistant UI
-9. Admin Panel completo
+- [ ] Documentar roles: `owner`, `cashier`, `agent`, `courier`, `dispatcher`, `driver`, `platform`.
+- [ ] Documentar scopes: `business:read/write`, `orders:read/write`, `ledger:read/write`, `transport:read/write`, `admin:*`.
+- [ ] Crear tabla de permisos por endpoint.
+- [ ] Validar con el humano.
 
----
+**Archivo:** `docs/SECURITY_AND_AUDIT.md` (sección de matriz).
 
-## 5. Resumen Ejecutivo
+### T0.4 — Aprobación del modelo contable
 
-### Lo que ya está implementado (Backend)
-- ✅ 130+ endpoints REST
-- ✅ 11 módulos de transporte
-- ✅ Auth (InsForge + fallback local)
-- ✅ Multi-tenant SaaS
-- ✅ Wallets multi-moneda + Settlements
-- ✅ Chat + Notificaciones + GPS + Sync
-- ✅ PDF + Agent Landings
-- ✅ Documentación completa (7 docs, 5,431 líneas)
-- ✅ Test scripts (5 Python scripts, 52+ tests)
+- [ ] Revisar `docs/ACCOUNTING_MODEL.md` §12 (decisiones pendientes).
+- [ ] Confirmar rename wallet → cuenta corriente.
+- [ ] Confirmar doble confirmación y evidencia.
+- [ ] Confirmar multi-moneda sin conversión.
+- [ ] Confirmar prohibición de confirmación offline.
 
-### Lo que falta (Frontend/Mobile/Deploy)
-- 🔲 Mobile App completa (Flutter screens + BLE + offline sync)
-- 🔲 Admin Panel (Next.js dashboard)
-- 🔲 Passenger Web PWA (boleto + tracking + chat)
-- 🔲 Cobertura de tests (≥90% unit, E2E flujos)
-- 🔲 RLS en PostgreSQL
-- 🔲 Corrección de deuda técnica (6 items)
-- 🔲 Deploy a producción
-
-### Esfuerzo Restante
-- **Mobile (Flutter)**: 6-8 semanas
-- **Admin Panel (Next.js)**: 3-4 semanas
-- **PWA Pasajero**: 2-3 semanas
-- **Testing**: 2-3 semanas
-- **Deploy**: 1-2 semanas
-- **Deuda técnica**: 1-2 semanas
-- **Total**: ~15-22 semanas
-
-### Recomendación
-Comenzar por **Grupo D (deuda técnica)** + **Grupo A (mobile base)** en paralelo, ya que no tienen dependencias entre sí. Luego Grupo B, C, E, F secuencialmente.
+**Criterio:** decisiones marcadas como aprobadas o corregidas.
 
 ---
 
-**Documento preparado por**: Arquitecto Principal — NEXORED
-**Fecha**: 2026-11-29
-**Versión**: 1.0.0
-**Estado**: Pendiente de aprobación para implementación
+## 3. Etapa 1 — Fundación
+
+### 3.1 Plataforma
+
+#### T1.1 — Config y arranque
+
+- [ ] `internal/platform/config`: carga por env, validación, defaults.
+- [ ] `internal/platform/logger`: `slog` JSON con campos de correlación.
+- [ ] `internal/platform/httpserver`: Gin, timeouts, graceful shutdown.
+- [ ] `internal/platform/errors`: errores tipados + envelope.
+- [ ] `internal/platform/clock`: interfaz inyectable.
+- [ ] `internal/platform/ids`: UUID v7.
+
+#### T1.2 — Base de datos
+
+- [ ] `internal/platform/db`: pool PostgreSQL, health check, métricas.
+- [ ] Migración `0001_init.sql` con extensiones y tablas base.
+- [ ] Runner de migraciones (`golang-migrate`).
+- [ ] Seed de desarrollo idempotente.
+
+#### T1.3 — Redis y colas
+
+- [ ] `internal/platform/redis`: cliente, health, métricas.
+- [ ] `internal/platform/queue`: Asynq server/client.
+- [ ] Job de prueba `ping` con métricas.
+
+#### T1.4 — Middleware
+
+- [ ] Recovery, request ID, access log.
+- [ ] CORS allowlist.
+- [ ] Rate limit por IP y por usuario.
+- [ ] Timeout por request.
+- [ ] Auth middleware.
+- [ ] Tenant middleware.
+- [ ] Idempotencia middleware.
+
+### 3.2 Auth
+
+#### T1.5 — InsForge JWT
+
+- [ ] Verificador JWKS con caché y rotación.
+- [ ] Claims: `sub`, `email`, `phone`, `roles`, `exp`, `iss`, `aud`.
+- [ ] Fallback local argon2id (solo `APP_ENV=development`).
+- [ ] Tests de token válido/expirado/firma inválida.
+
+#### T1.6 — Sesiones y refresh
+
+- [ ] `device_sessions` con familia y hash.
+- [ ] Rotación de refresh.
+- [ ] Detección de reuso y revocación de familia.
+- [ ] `logout` y `logout-all`.
+- [ ] Tests de reuso.
+
+#### T1.7 — OTP y magic link
+
+- [ ] `otp_codes` con hash, TTL, intentos.
+- [ ] Rate limit por identificador.
+- [ ] `magic_links` de un solo uso.
+- [ ] Proveedor SMS/email abstracto + fake en tests.
+
+### 3.3 Tenancy
+
+#### T1.8 — Businesses y members
+
+- [ ] CRUD de `businesses`.
+- [ ] `business_members` con roles y estados.
+- [ ] Invitaciones.
+- [ ] `GET /me/businesses`, `GET /me/scopes`.
+
+#### T1.9 — RLS y tenant context
+
+- [ ] `SET LOCAL app.current_business_id` / `app.current_driver_id`.
+- [ ] Policies RLS en tablas de negocio.
+- [ ] Rol de app sin `BYPASSRLS`.
+- [ ] Tests de aislamiento.
+
+#### T1.10 — RBAC
+
+- [ ] Matriz de permisos.
+- [ ] Guard por endpoint.
+- [ ] Guard por recurso.
+- [ ] Tests de `403` y `404`.
+
+### 3.4 Confiabilidad
+
+#### T1.11 — Idempotencia global
+
+- [ ] `idempotency_keys` con `request_hash`.
+- [ ] Middleware en mutaciones.
+- [ ] Respuesta cacheada.
+- [ ] `409` en body distinto.
+
+#### T1.12 — Outbox
+
+- [ ] `outbox_events`.
+- [ ] Worker que publica y marca.
+- [ ] Reintentos con backoff.
+- [ ] Métricas de backlog.
+
+#### T1.13 — Audit log
+
+- [ ] `security_events`.
+- [ ] Registro de login, reuso, scope denegado, acción admin.
+- [ ] Sin PII en metadata.
+
+### 3.5 Observabilidad
+
+#### T1.14 — VictoriaMetrics stack
+
+- [ ] `docker-compose.observability.yml` con:
+  - VictoriaMetrics `8428`
+  - vmagent `8429`
+  - VictoriaLogs `9428`
+  - vlagent `9429`
+  - VictoriaTraces `10428`
+  - vtagent `10429`
+  - vmalert `8880`
+  - vmauth `8427`
+  - Alertmanager `9093`
+- [ ] Volúmenes persistentes.
+- [ ] Health checks.
+- [ ] Documentar puertos en `ENVIRONMENTS.md`.
+
+#### T1.15 — Instrumentación Go
+
+- [ ] OTel SDK: resource `service.name`, `deployment.environment`.
+- [ ] Trazas OTLP → vtagent.
+- [ ] Logs JSON → stdout (vlagent los recoge).
+- [ ] `/metrics` en formato Prometheus para vmagent.
+- [ ] Spans en HTTP, DB, Redis, S3, jobs.
+- [ ] `trace_id` en logs.
+
+#### T1.16 — Dashboards y alertas
+
+- [ ] Dashboard RED: rate, errors, duration.
+- [ ] Dashboard USE: CPU, memoria, DB pool, Redis.
+- [ ] Reglas `vmalert`:
+  - 5xx > 1 %
+  - p95 > 300 ms
+  - DB/Redis caídos
+  - cola atascada
+  - ledger descuadrado
+- [ ] Alertmanager con receptor de prueba.
+- [ ] Test de alerta disparada.
+
+### 3.6 CI/CD
+
+- [ ] Workflow: lint, unit, integration, contract, build, security.
+- [ ] `govulncheck`.
+- [ ] Trivy en imagen.
+- [ ] Cache de módulos Go.
+- [ ] Publicación de imagen en tag.
+
+**Criterio de salida Etapa 1:** login + refresh + aislamiento cross-tenant + health + CI verde + traza visible en VictoriaTraces + alerta de prueba.
+
+---
+
+## 4. Etapa 2 — Ledger Informativo
+
+### T2.1 — Esquema
+
+- [ ] Migración `0002_ledger.sql` con las 9 tablas.
+- [ ] Triggers de inmutabilidad y balance diferido.
+- [ ] Índices y uniques.
+- [ ] Tests de constraint.
+
+### T2.2 — Dominio
+
+- [ ] `ledger.Account`, `Transaction`, `Entry`.
+- [ ] `Poster` con `Post(ctx, tx)`.
+- [ ] Validación de moneda y balance.
+- [ ] Reverso.
+- [ ] Idempotencia.
+
+### T2.3 — Estados de cuenta
+
+- [ ] Generación por período.
+- [ ] Opening/closing balance.
+- [ ] Aging.
+- [ ] PDF.
+
+### T2.4 — Pagos externos
+
+- [ ] Registro con evidencia.
+- [ ] Confirmación.
+- [ ] Disputa.
+- [ ] Anulación.
+- [ ] Asiento al confirmar.
+
+### T2.5 — Descuentos y ajustes
+
+- [ ] Tipos y motivos.
+- [ ] Autorización.
+- [ ] Asiento.
+- [ ] Reverso.
+
+### T2.6 — Cierres
+
+- [ ] Corte de caja.
+- [ ] Cierre de período.
+- [ ] Reapertura auditada.
+- [ ] Rechazo de movimientos post-cierre.
+
+### T2.7 — Freno por deuda
+
+- [ ] Cálculo de deuda vencida.
+- [ ] `paused_debt`.
+- [ ] Override auditado.
+- [ ] Notificación previa.
+
+### T2.8 — Comisiones +30 %
+
+- [ ] Cálculo en unidades menores.
+- [ ] Redondeo único.
+- [ ] Asiento de venta.
+- [ ] Reporte de transparencia.
+
+### T2.9 — Tests
+
+- [ ] Invariantes.
+- [ ] Concurrencia (`-race`, 100 goroutines).
+- [ ] Idempotencia.
+- [ ] Reversos.
+- [ ] Cierres.
+- [ ] Multi-moneda.
+
+**Criterio de salida Etapa 2:** venta → asiento → estado de cuenta → pago externo → conciliación, sin descuadres.
+
+---
+
+## 5. Etapa 3 — Comercio
+
+- [ ] Catálogo polimórfico + validación por tipo.
+- [ ] Stock, variantes, TTL, `stock_events`.
+- [ ] Orders + state machine + `order_events`.
+- [ ] QR firmado + scan + PIN.
+- [ ] Pago externo informativo.
+- [ ] Tickets públicos + PDF + magic link.
+- [ ] Agent landings + promoted items + appointments.
+- [ ] Notificaciones transaccionales.
+- [ ] Tests E2E de los 2 flujos.
+
+---
+
+## 6. Etapa 4 — Transporte
+
+- [ ] Vehicles, trips, stops, capacity.
+- [ ] Bookings, boarding, alighting, no-show, cancel, transfer.
+- [ ] Parcels, tracking, custody, COD.
+- [ ] Agent network N:M + permissions.
+- [ ] Cascada de comisiones real.
+- [ ] Trip messages, terminal alerts, broadcast.
+- [ ] GPS + PostGIS + ETA.
+- [ ] Reviews 360°.
+- [ ] Transbordo atómico.
+- [ ] Manifiesto y operación de chófer.
+- [ ] Tests de capacidad y cascada.
+
+---
+
+## 7. Etapa 5 — Offline y Caja
+
+- [ ] `POST /sync/batch` + `GET /sync/changes`.
+- [ ] Dedup y conflictos.
+- [ ] QR Ed25519 offline.
+- [ ] Cola GPS.
+- [ ] `offline-pack`.
+- [ ] SMS fallback.
+- [ ] Cortes de caja y conciliación COD.
+- [ ] Cierre de sesión con sync pendiente.
+- [ ] Caos offline.
+
+---
+
+## 8. Etapa 6 — Admin, Reportes y Growth
+
+- [ ] Backoffice de disputas y fraude.
+- [ ] Dashboards.
+- [ ] Exportaciones.
+- [ ] Suscripciones informativas.
+- [ ] Analítica de landings.
+- [ ] API B2B y webhooks.
+- [ ] Cupones y referidos sin saldo retirable.
+
+---
+
+## 9. Etapa 7 — Hardening
+
+- [ ] Carga k6.
+- [ ] Auditoría de seguridad.
+- [ ] RLS tests.
+- [ ] Backups/PITR.
+- [ ] DR.
+- [ ] Staging → producción.
+- [ ] Runbooks.
+- [ ] SLOs y alertas finales.
+- [ ] Cutover y rollback.
+
+---
+
+## 10. Orden de Ejecución Inmediato
+
+1. **T0.1** Scaffold.
+2. **T0.2** OpenAPI v1.
+3. **T0.3** Matriz de roles.
+4. **T0.4** Aprobación contable.
+5. **T1.1–T1.4** Plataforma.
+6. **T1.5–T1.7** Auth.
+7. **T1.8–T1.10** Tenancy.
+8. **T1.11–T1.13** Confiabilidad.
+9. **T1.14–T1.16** Observabilidad.
+10. **T1.17** CI/CD.
+
+Cada tarea se implementa, testea y valida con el humano antes de la siguiente.
+
+---
+
+**Última actualización**: 2026-12-02
+**Versión**: 2.0.0
+**Owner**: Principal Engineer — NEXORED

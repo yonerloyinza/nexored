@@ -1,667 +1,641 @@
 # NEXORED — Diccionario de Base de Datos
 
-> Esquema real de PostgreSQL/Prisma, relaciones, índices y reglas del ledger financiero.
+> Esquema objetivo de PostgreSQL 16 + PostGIS para el backend Go. Tablas, relaciones, índices, RLS y reglas del ledger informativo.
 >
-> **Fuente de verdad:** [`apps/backend/prisma/schema.prisma`](../apps/backend/prisma/schema.prisma). Este documento lo resume; si hay discrepancia, gana el schema.
+> **Fuente de verdad definitiva:** `apps/backend/migrations/` (SQL versionado). Este documento lo resume.
+>
+> **Legado:** `apps/backend/prisma/schema.prisma` es referencia del dominio, pero contiene defectos que **no se replican** (montos `Int`, `prepaid_balance`, wallets mutables, RLS ausente).
 
 ---
 
 ## 1. Convenciones
 
 | Elemento | Convención | Ejemplo |
-|----------|------------|---------|
+|---|---|---|
 | Tablas | `snake_case`, plural | `business_members` |
 | Columnas | `snake_case` | `business_id`, `created_at` |
-| Modelos Prisma | `PascalCase` | `BusinessMember`, `OrderEvent` |
-| Enums Prisma | `PascalCase` | `OrderStatus`, `ItemType` |
-| Valores de enum | `SCREAMING_SNAKE` | `RESERVED`, `PHYSICAL_PRODUCT` |
-| IDs | `uuid()` → **UUID v4** | `@id @default(uuid()) @db.Uuid` |
-| Dinero | `Int` en unidades menores | `base_price Int` |
-| Timestamps | `Timestamptz` | `created_at @db.Timestamptz` |
-| FKs | `onDelete` explícito | `Cascade`, `SetNull` |
+| IDs | `uuid` v7 generado en app | `0193f...` |
+| Dinero | `bigint` en unidad menor | `amount_minor bigint` |
+| Moneda | `char(3)` ISO 4217 + MLC | `CUP`, `MLC`, `USD`, `EUR` |
+| Timestamps | `timestamptz` UTC | `created_at` |
+| Booleanos | `boolean not null default false` | `is_active` |
+| JSON | `jsonb` con validación de app | `metadata` |
+| Enums | `text` + `CHECK` o tabla catálogo | `status` |
+| FKs | `ON DELETE` explícito | `CASCADE`, `RESTRICT`, `SET NULL` |
+| Nombres de índice | `idx_<tabla>_<columnas>` | `idx_orders_business_status` |
+| Nombres de unique | `uq_<tabla>_<columnas>` | `uq_ledger_accounts_owner_currency` |
 
-> **No se usa UUID v7.** El schema actual genera UUID v4. Migrar a v7 requiere una migración explícita y un ADR.
+**Prohibido:** `AutoMigrate` en producción, `float` para dinero, `serial` como PK de negocio, `timestamp` sin zona.
 
 ---
 
-## 2. Enums
+## 2. Extensiones
 
-### 2.1 Enums implementados
-
-```prisma
-enum Role { OWNER CASHIER AGENT COURIER }
-
-enum BusinessMemberStatus { ACTIVE PENDING_APPROVAL BLOCKED }
-
-enum ItemType { PHYSICAL_PRODUCT TICKET_PASSAGE RESTAURANT_PROMO }
-
-enum ItemVisibility { PUBLIC APPROVAL_REQUIRED }
-
-enum OrderStatus { RESERVED AT_COUNTER PAID IN_TRANSIT COMPLETED CANCELLED EXPIRED }
-
-enum OrderDeliveryType { PICKUP DELIVERY }
-
-enum PaymentMethod { CASH CARD TRANSFER WALLET COD }
-
-enum WalletType { COMMISSION CASH }
-
-enum Currency { CUP MLC USD EUR }
-
-enum SettlementStatus { REQUESTED MARKED_PAID CONFIRMED DISPUTED CANCELLED }
-
-enum SettlementMethod { TRANSFER CASH }
-
-enum ScanType { PICKUP DELIVERY }
-
-enum ChatParticipantRole { BUSINESS AGENT CUSTOMER }
-
-enum AppointmentStatus { PENDING CONFIRMED CANCELLED COMPLETED NO_SHOW AUTO_EXPIRED }
-
-enum AppointmentType { SERVICE TRIP RESERVATION CONSULTATION }
-
-enum TripStatus { SCHEDULED BOARDING IN_TRANSIT TERMINAL_STOP DELAYED BREAKDOWN TRANSFERRED FINISHED CANCELLED }
-
-enum BookingStatus { RESERVED BOARDED ALIGHTED NO_SHOW CANCELLED TRANSFERRED }
-
-enum CommissionType { FIXED PERCENTAGE }
-
-enum MessageTransport { WEBSOCKET BLE_OFFLINE SMS_FALLBACK }
-
-enum MessageCategory { BROADCAST TERMINAL_ALERT DIRECT_CHAT PASSENGER_ACK }
-
-enum ReviewTargetType { DRIVER VEHICLE AGENT PASSENGER }
+```sql
+CREATE EXTENSION IF NOT EXISTS "pgcrypto";
+CREATE EXTENSION IF NOT EXISTS "postgis";
+CREATE EXTENSION IF NOT EXISTS "pg_trgm";
 ```
 
-### 2.2 Actores que **no** son roles Prisma
-
-`CUSTOMER` y `SYSTEM` existen en `packages/shared-types` como actores de dominio. **No** están en el enum `Role` de Prisma, por lo que no pueden persistirse en `business_members.role` ni en `order_events.actor_role` sin una migración.
+- `pgcrypto`: hashes y aleatoriedad.
+- `postgis`: geografía de viajes y GPS.
+- `pg_trgm`: búsqueda de nombres y direcciones.
 
 ---
 
-## 3. Modelos por Dominio
+## 3. Identidad y Tenancy
 
-### 3.1 Identidad y tenancy SaaS
-
-#### `users`
+### 3.1 `users`
 
 | Columna | Tipo | Notas |
-|---------|------|-------|
-| `id` | `uuid` PK | UUID v4 |
-| `email` | `varchar(255)` unique nullable | Puede ser null si solo hay teléfono |
-| `phone` | `varchar(32)` unique nullable | |
-| `password_hash` | `varchar(255)` nullable | Argon2id; **null** si el usuario solo existe en InsForge |
+|---|---|---|
+| `id` | `uuid` PK | v7 |
+| `email` | `citext` unique nullable | |
+| `phone` | `varchar(32)` unique nullable | E.164 |
+| `password_hash` | `text` nullable | argon2id; null si solo InsForge |
 | `full_name` | `varchar(128)` | |
-| `avatar_url` | `varchar(512)` nullable | |
-| `is_active` | `boolean` default `true` | |
+| `avatar_url` | `text` nullable | |
+| `locale` | `varchar(10)` default `es-CU` | |
+| `timezone` | `varchar(64)` default `America/Havana` | |
+| `is_active` | `boolean` default true | |
 | `created_at` / `updated_at` | `timestamptz` | |
 
-Índices: `(phone)`, `(email)`.
+Índices: `uq_users_email`, `uq_users_phone`, `idx_users_phone_trgm`.
 
-> El usuario local se sincroniza desde InsForge (`syncUserFromInsforge`). El `id` local puede coincidir con el ID de InsForge cuando se crea desde el proveedor.
-
-#### `businesses`
-
-Tenant del dominio SaaS.
+### 3.2 `businesses`
 
 | Columna | Tipo | Notas |
-|---------|------|-------|
+|---|---|---|
 | `id` | `uuid` PK | |
 | `name` | `varchar(128)` | |
-| `slug` | `varchar(64)` unique | Usado en URLs públicas |
+| `slug` | `varchar(64)` unique | URL pública |
 | `description` | `text` nullable | |
-| `logo_url` / `cover_url` | `varchar(512)` nullable | |
-| `address` | `varchar(256)` nullable | |
-| `latitude` / `longitude` | `float` nullable | |
-| `phone` / `email` / `website` | varchar | |
+| `logo_url` / `cover_url` | `text` nullable | |
+| `address` | `text` nullable | |
+| `location` | `geography(Point,4326)` nullable | |
+| `phone` / `email` / `website` | `text` nullable | |
 | `timezone` | `varchar(64)` default `America/Havana` | |
-| `currency_list` | `Currency[]` default `[]` | Divisas habilitadas |
-| `default_ttl_minutes` | `int` default `120` | TTL de reservas |
-| `guarantee_days` | `int` default `7` | Ventana de garantía de comisiones |
-| `catalog_visibility` | `ItemVisibility` default `PUBLIC` | |
-| `is_active` | `boolean` default `true` | |
+| `currency_list` | `char(3)[]` | Divisas habilitadas |
+| `default_ttl_minutes` | `int` default 120 | |
+| `guarantee_days` | `int` default 7 | |
+| `catalog_visibility` | `text` | `public` / `private_group` |
+| `credit_limit_minor` | `bigint` default 0 | Freno por deuda |
+| `status` | `text` | `active`, `paused_debt`, `suspended` |
+| `created_at` / `updated_at` | `timestamptz` | |
 
-Índices: `(slug)`, `(is_active)`.
-
-#### `business_members`
+### 3.3 `business_members`
 
 | Columna | Tipo | Notas |
-|---------|------|-------|
+|---|---|---|
 | `id` | `uuid` PK | |
-| `business_id` | `uuid` FK → `businesses` | `onDelete: Cascade` |
-| `user_id` | `uuid` FK → `users` | `onDelete: Cascade` |
-| `role` | `Role` | `OWNER`, `CASHIER`, `AGENT`, `COURIER` |
-| `status` | `BusinessMemberStatus` default `ACTIVE` | |
-| `invited_by` | `uuid` nullable | Sin FK declarada |
-| `joined_at` | `timestamptz` | |
+| `business_id` | `uuid` FK | `ON DELETE CASCADE` |
+| `user_id` | `uuid` FK | |
+| `role` | `text` | `owner`, `cashier`, `agent`, `courier`, `dispatcher` |
+| `status` | `text` | `active`, `pending`, `blocked` |
+| `invited_by` | `uuid` nullable | |
+| `created_at` / `updated_at` | `timestamptz` | |
 
-Restricciones: `@@unique([business_id, user_id])`.
-Índices: `(business_id)`, `(user_id)`, `(role)`, `(status)`.
+**Unique:** `(business_id, user_id)`. Índice: `(user_id, status)`.
 
-> El rol se resuelve **por negocio**. Un usuario puede ser `OWNER` en un negocio y `AGENT` en otro.
-
----
-
-### 3.2 Catálogo polimórfico
-
-#### `items`
+### 3.4 `device_sessions`
 
 | Columna | Tipo | Notas |
-|---------|------|-------|
+|---|---|---|
 | `id` | `uuid` PK | |
-| `business_id` | `uuid` FK → `businesses` | Cascade |
-| `type` | `ItemType` | `PHYSICAL_PRODUCT`, `TICKET_PASSAGE`, `RESTAURANT_PROMO` |
-| `name` | `varchar(128)` | |
-| `description` | `text` nullable | |
-| `base_price` | `int` | Unidades menores |
-| `currency` | `Currency` | |
-| `stock_quantity` | `int` default `0` | **`0` = sin stock** |
-| `reserved_quantity` | `int` default `0` | Stock bloqueado por reservas |
-| `ttl_minutes` | `int` nullable | Override del TTL del negocio |
-| `visibility` | `ItemVisibility` default `PUBLIC` | |
-| `requires_approval` | `boolean` default `false` | |
-| `is_active` | `boolean` default `true` | |
-| `sort_order` | `int` default `0` | |
-| `details` | `json` | Campos específicos por tipo |
-| `marketing_images` | `string[]` default `[]` | |
-| `marketing_pdf_url` | `text` nullable | |
-| `marketing_copy` | `text` nullable | |
-| `referral_code` | `varchar(32)` unique | Código del agente |
-
-Índices: `(business_id)`, `(business_id, type)`, `(business_id, is_active)`, `(referral_code)`.
-
-**Regla de stock:** `stock_quantity` es finito. No existe `unlimited_stock`; los ítems digitales o servicios ilimitados requieren agregar ese flag antes de usarse. `available = stock_quantity - reserved_quantity`.
-
-**Campos por tipo (`details`):**
-
-| Tipo | Ejemplo de `details` |
-|------|----------------------|
-| `PHYSICAL_PRODUCT` | `{ "variants": [{ "sku": "A-1", "name": "Talla M", "stock": 5 }], "images": [] }` |
-| `TICKET_PASSAGE` | `{ "required_fields": ["full_name", "document_id"], "ticket_template_url": "..." }` |
-| `RESTAURANT_PROMO` | `{ "benefit_description": "...", "daily_cap": 20, "commission_type": "PERCENTAGE", "commission_value": 10 }` |
-
-> `details` no está validado por un JSON Schema en el backend. Cada tipo debe validarse en el servicio correspondiente.
-
-#### `stock_events`
-
-Audit trail de cambios de stock. No es inmutable por política explícita, pero **no debe actualizarse**.
-
-| Columna | Tipo | Notas |
-|---------|------|-------|
-| `item_id` | `uuid` FK → `items` | Cascade |
-| `business_id` | `uuid` FK → `businesses` | Cascade |
-| `change` | `int` | Positivo o negativo |
-| `reason` | `varchar(64)` | `reservation`, `sale`, `release`, `adjustment` |
-| `reference_id` | `uuid` nullable | Orden u operación |
-| `previous_qty` / `new_qty` | `int` | |
-
-Índices: `(item_id)`, `(business_id)`, `(created_at)`.
-
----
-
-### 3.3 Órdenes y ledger SaaS
-
-#### `orders`
-
-| Columna | Tipo | Notas |
-|---------|------|-------|
-| `id` | `uuid` PK | |
-| `business_id` | `uuid` FK | Cascade |
-| `customer_id` | `uuid` FK → `users` nullable | `SetNull` |
-| `customer_phone` | `varchar(32)` | Obligatorio; permite compra sin cuenta |
-| `customer_name` | `varchar(128)` nullable | |
-| `agent_id` | `uuid` FK → `users` nullable | `SetNull` |
-| `courier_id` | `uuid` FK → `users` nullable | `SetNull` |
-| `cashier_id` | `uuid` FK → `users` nullable | `SetNull` |
-| `base_price` | `int` | Congelado al crear |
-| `final_price` | `int` | Congelado al crear |
-| `commission_amount` | `int` | Congelado al crear |
-| `delivery_fee` | `int` default `0` | |
-| `currency` | `Currency` | |
-| `status` | `OrderStatus` default `RESERVED` | |
-| `delivery_type` | `OrderDeliveryType` default `PICKUP` | |
-| `payment_method` | `PaymentMethod` nullable | |
-| `qr_token` | `varchar(64)` unique | QR del cliente |
-| `magic_link_token` | `text` unique | Enlace mágico |
-| `magic_link_expires` | `timestamptz` | |
-| `reserved_at` | `timestamptz` default `now()` | |
-| `expires_at` | `timestamptz` | TTL de la reserva |
-| `paid_at` / `completed_at` / `cancelled_at` | `timestamptz` nullable | |
-| `delivery_address` | `text` nullable | |
-| `delivery_lat` / `delivery_lng` | `float` nullable | |
-| `delivery_notes` | `text` nullable | |
-
-Índices: `(business_id)`, `(business_id, status)`, `(business_id, created_at)`, `(agent_id)`, `(courier_id)`, `(customer_phone)`, `(qr_token)`, `(magic_link_token)`, `(expires_at)`.
-
-> **No existe `Order.settlement`.** Los settlements son retiros de wallet y no se vinculan a una orden. El schema lo deja explícito con el comentario `settlement removed`.
-
-#### `order_items`
-
-| Columna | Tipo | Notas |
-|---------|------|-------|
-| `order_id` | `uuid` FK → `orders` | Cascade |
-| `item_id` | `uuid` FK → `items` | Cascade |
-| `quantity` | `int` default `1` | |
-| `unit_price` / `total_price` | `int` | Precio congelado |
-| `currency` | `Currency` | |
-| `variant_sku` / `variant_name` | varchar nullable | |
-| `passenger_data` | `json` nullable | Formulario dinámico de pasajes |
-
-Índices: `(order_id)`, `(item_id)`.
-
-#### `order_events` — audit trail inmutable
-
-| Columna | Tipo | Notas |
-|---------|------|-------|
-| `id` | `uuid` PK | |
-| `order_id` | `uuid` FK → `orders` | Cascade |
-| `business_id` | `uuid` FK → `businesses` | Cascade |
-| `from_status` | `OrderStatus` nullable | |
-| `to_status` | `OrderStatus` | |
-| `actor_id` | `uuid` **NOT NULL** | FK lógica a `users`; sin relación Prisma declarada |
-| `actor_role` | `Role` **NOT NULL** | |
-| `note` | `text` nullable | |
-| `metadata` | `json` nullable | `scan_type`, coordenadas, etc. |
-| `device_timestamp` | `timestamptz` | Timestamp del dispositivo |
-| `created_at` | `timestamptz` default `now()` | |
-
-Índices: `(order_id)`, `(business_id)`, `(actor_id)`, `(created_at)`.
-
-> **Deuda:** `actor_id` es `NOT NULL` y `actor_role` no admite `SYSTEM`. La expiración TTL usa `id: 'system'`, que no es un UUID válido. Ver `AGENTS.md` §11.
-
-**Regla de inmutabilidad:** `orders`, `order_events`, `wallets`, `wallet_transactions`, `settlements` y `commission_ledger` no se actualizan ni se borran. Los cambios de estado se hacen por la state machine y siempre generan un `order_event`.
-
----
-
-### 3.4 Wallets y settlements
-
-#### `wallets`
-
-| Columna | Tipo | Notas |
-|---------|------|-------|
-| `id` | `uuid` PK | |
-| `business_id` | `uuid` FK | Cascade |
-| `user_id` | `uuid` FK → `users` | Cascade |
-| `type` | `WalletType` | `COMMISSION` (agentes) o `CASH` (couriers) |
-| `currency` | `Currency` | |
-| `balance` | `int` default `0` | Saldo **total** |
-| `held_balance` | `int` default `0` | Retenido |
-
-**Clave única real:** `@@unique([business_id, user_id, type, currency])`.
-
-**Semántica:**
-
-```
-balance          = saldo total
-held_balance     = parte retenida (settlement en curso, garantía)
-availableBalance = balance - held_balance
-```
-
-> **Deuda:** `WalletService.holdAmount()` incrementa `held_balance` **y** decrementa `balance`, por lo que `available` baja dos veces. La semántica correcta es solo mover a `held_balance`; `balance` no cambia. Ver `AGENTS.md` §11.
-
-#### `wallet_transactions`
-
-| Columna | Tipo | Notas |
-|---------|------|-------|
-| `id` | `uuid` PK | |
-| `wallet_id` | `uuid` FK → `wallets` | Cascade |
-| `business_id` | `uuid` FK | Cascade |
-| `user_id` | `uuid` FK | Cascade |
-| `type` | `WalletType` | Copia denormalizada |
-| `currency` | `Currency` | Copia denormalizada |
-| `amount` | `int` | Positivo/negativo según razón |
-| `balance_after` | `int` | Snapshot |
-| `reason` | `varchar(64)` | `commission_earned`, `settlement_requested`, `settlement_confirmed`, `commission_released`, etc. |
-| `reference_id` | `uuid` nullable | Settlement, orden, etc. |
-| `reference_type` | `varchar(32)` nullable | |
-| `idempotency_key` | `varchar(64)` **unique** | Deduplicación |
-
-Índices: `(wallet_id)`, `(business_id)`, `(user_id)`, `(reference_id)`, `(created_at)`.
-
-> La idempotencia **solo** existe a nivel de `wallet_transactions`. No hay tabla `idempotency_keys` global ni middleware que deduplique `Idempotency-Key` en todos los endpoints.
-
-#### `settlements`
-
-| Columna | Tipo | Notas |
-|---------|------|-------|
-| `id` | `uuid` PK | |
-| `business_id` | `uuid` FK | Cascade |
-| `requester_id` | `uuid` FK → `users` | Cascade |
-| `confirmer_id` | `uuid` FK → `users` nullable | `SetNull` |
-| `wallet_id` | `uuid` FK → `wallets` | Cascade |
-| `amount` | `int` | |
-| `currency` | `Currency` | |
-| `method` | `SettlementMethod` | `TRANSFER` o `CASH` |
-| `status` | `SettlementStatus` default `REQUESTED` | |
-| `evidence_url` | `varchar(512)` nullable | |
-| `confirmer_note` | `text` nullable | |
-| `requested_at` | `timestamptz` | |
-| `marked_paid_at` | `timestamptz` nullable | |
-| `confirmed_at` | `timestamptz` nullable | |
-| `cancelled_at` | `timestamptz` nullable | |
-
-Índices: `(business_id)`, `(business_id, status)`, `(requester_id)`, `(wallet_id)`.
-
-**Flujo dual-confirmation:**
-
-```
-REQUESTED ──▶ MARKED_PAID ──▶ CONFIRMED
-    │              │
-    │              └──▶ DISPUTED
-    └──▶ CANCELLED
-```
-
-| Transición | Actor permitido por el controlador |
-|------------|-----------------------------------|
-| Crear (`REQUESTED`) | `AGENT`, `COURIER` |
-| `mark-paid` | `OWNER` |
-| `confirm` | `AGENT`, `COURIER` |
-| `dispute` | `AGENT`, `COURIER`, `OWNER` |
-| `cancel` | `AGENT`, `COURIER` |
-
----
-
-### 3.5 Chat y broadcast
-
-#### `chat_threads`
-
-| Columna | Tipo | Notas |
-|---------|------|-------|
-| `business_id` | `uuid` FK nullable | **Opcional** (migración `20261128191557`) |
-| `order_id` | `uuid` unique nullable | Hilo por orden |
-| `title` | `varchar(128)` nullable | |
-
-> `business_id` es nullable para permitir hilos de transporte o de cita sin negocio.
-
-#### `chat_participants`
-
-`(thread_id, user_id)` unique; `role` es `ChatParticipantRole`; `last_read_at` para no leídos.
-
-#### `chat_messages`
-
-`thread_id`, `sender_id`, `content`, `media_url`, `media_type`, `created_at`.
-
-#### `broadcast_messages`
-
-`business_id`, `sender_id`, `title`, `content`, `media_url`, `sent_at`. Sin tabla de lecturas.
-
----
-
-### 3.6 Auth y seguridad
-
-#### `refresh_tokens`
-
-| Columna | Tipo | Notas |
-|---------|------|-------|
-| `user_id` | `uuid` FK | Cascade |
-| `token_hash` | `varchar(128)` | Hash, nunca el token plano |
-| `user_agent` | `text` nullable | |
-| `ip_address` | `varchar(45)` nullable | |
-| `expires_at` | `timestamptz` | 7 días |
-| `revoked_at` | `timestamptz` nullable | Rotación |
-
-Índices: `(user_id)`, `(token_hash)`, `(expires_at)`.
-
-#### `otp_verifications`
-
-| Columna | Tipo | Notas |
-|---------|------|-------|
-| `user_id` | `uuid` nullable | |
-| `phone` | `varchar(32)` | Acepta teléfono o email según InsForge |
-| `code_hash` | `varchar(128)` | |
-| `purpose` | `varchar(32)` | `login`, `history_access`, `phone_change` |
-| `attempts` | `int` default `0` | |
-| `max_attempts` | `int` default `5` | |
+| `user_id` | `uuid` FK | |
+| `device_id` | `varchar(128)` | |
+| `refresh_token_hash` | `text` | Nunca el token en claro |
+| `family_id` | `uuid` | Detección de reuso |
+| `ip` | `inet` | |
+| `user_agent` | `text` | |
 | `expires_at` | `timestamptz` | |
-| `verified_at` | `timestamptz` nullable | |
+| `revoked_at` | `timestamptz` nullable | |
+| `created_at` | `timestamptz` | |
 
-El rate limit de solicitudes (5/min) se aplica en `AuthService`, no en base de datos.
+Índices: `(user_id, revoked_at)`, `(family_id)`.
 
-#### `security_events`
-
-`business_id` y `user_id` nullable; `event_type`, `severity`, `description`, `metadata`, `ip_address`, `user_agent`.
-
-> Se escribe desde el filtro/servicios, pero **no hay trigger** que garantice inmutabilidad ni cobertura de todos los eventos.
-
----
-
-### 3.7 Reputación
-
-#### `reputation_scores`
-
-Métricas por `(business_id, user_id, role)`:
-
-- `payment_punctuality`, `conversion_rate`, `closure_rate` → `float`
-- `avg_response_time`, `total_orders`, `completed_orders`, `expired_orders`, `disputed_settlements` → `int`
-- `calculated_at`
-
-> Son métricas, no dinero; por eso usan `float`. El cálculo automático **no está implementado**; la tabla existe sin job que la actualice.
-
----
-
-### 3.8 Agent landings y citas
-
-#### `agent_landings`
-
-Página pública del agente: `user_id`, `slug` unique, `title`, `bio`, `avatar_url`, `cover_url`, `phone`, `whatsapp`, `email`, `is_active`.
-
-#### `agent_promoted_items`
-
-Ítems que el agente promociona en su landing.
-
-- `landing_id` FK → `agent_landings`
-- `item_id` FK → `items`
-- `business_id` FK → `businesses`
-- `sort_order`, `is_featured`, `custom_title`, `custom_copy`
-- `@@unique([landing_id, item_id])`
-
-#### `appointments`
-
-| Grupo | Columnas |
-|-------|----------|
-| Vínculos | `landing_id`, `agent_id`, `item_id?`, `business_id?`, `order_id?` unique |
-| Cliente | `customer_name`, `customer_phone`, `customer_email?`, `customer_notes?` |
-| Cita | `type`, `title`, `description?`, `scheduled_at`, `duration_minutes`, `location?`, `meeting_link?` |
-| Estado | `status`, `confirmed_at?`, `cancelled_at?`, `cancel_reason?`, `completed_at?` |
-| Extra | `details` JSON, `chat_thread_id?` unique, `chat_expires_at?` |
-
-Índices: `(landing_id)`, `(agent_id)`, `(status)`, `(scheduled_at)`, `(customer_phone)`.
-
-**Estados:** `PENDING → CONFIRMED → COMPLETED`; alternos `CANCELLED`, `NO_SHOW`, `AUTO_EXPIRED`.
-
-> `AUTO_EXPIRED` está en el enum pero **no hay worker** que lo aplique.
-
----
-
-### 3.9 Dominio transporte
-
-> **Estado:** tablas creadas por la migración `20261129161145_transport_domain`. **No hay módulos REST** para trips/bookings/parcels; solo esquema.
-
-Todas las tablas de transporte se scopan por `driver_id` (directa o vía `trip.driver_id`). **No tienen `business_id`.**
-
-#### `vehicles`
-
-`driver_id`, `plate_number` unique, `model_name`, `total_capacity`, `has_ac`, `photo_url`, `avg_rating`, `total_reviews`.
-
-#### `trips`
+### 3.5 `otp_codes` / `magic_links`
 
 | Columna | Tipo | Notas |
-|---------|------|-------|
-| `driver_id` | `uuid` FK → `users` | Tenant del viaje |
-| `assistant_id` | `uuid` nullable | |
-| `vehicle_id` | `uuid` FK → `vehicles` | |
-| `origin_name` / `destination_name` | `varchar(100)` | |
-| `departure_time` | `timestamptz` | |
-| `estimated_arrival` | `timestamptz` nullable | |
-| `total_capacity` | `int` | Capacidad, **sin asiento numerado** |
-| `base_price` | `int` | Unidades menores |
-| `currency` | `Currency` default `CUP` | |
-| `status` | `TripStatus` default `SCHEDULED` | |
-| `ble_session_key` | `varchar(64)` | Clave BLE por viaje |
-| `transferred_to_trip_id` | `uuid` nullable | Auto-relación de transbordo |
-| `current_lat` / `current_lng` | `float` nullable | Última posición |
-| `last_gps_at` | `timestamptz` nullable | |
+|---|---|---|
+| `id` | `uuid` PK | |
+| `user_id` / `identifier` | `uuid` / `text` | |
+| `code_hash` / `token_hash` | `text` | Hash, nunca claro |
+| `purpose` | `text` | `login`, `reset`, `verify` |
+| `expires_at` | `timestamptz` | |
+| `used_at` | `timestamptz` nullable | |
+| `attempts` | `int` default 0 | |
+| `created_at` | `timestamptz` | |
 
-Índices: `(driver_id)`, `(driver_id, status)`, `(departure_time)`.
+---
 
-#### `trip_stops`
+## 4. Ledger Informativo
 
-`trip_id`, `stop_order`, `stop_name`, `lat`, `lng`, `segment_price` (nullable), `estimated_arrival`, `actual_arrival`, `actual_departure`, `is_terminal_break`.
-`@@unique([trip_id, stop_order])`.
+> Reglas de negocio: [`ACCOUNTING_MODEL.md`](ACCOUNTING_MODEL.md).
 
-#### `trip_events`
-
-`trip_id`, `reported_by`, `event_type` (`stop_arrived`, `break_started`, `departure_warning`, `breakdown`, `transfer_completed`), `description`, `lat`, `lng`.
-
-#### `agent_network_links`
-
-Relación permanente chofer ↔ agente (N:M).
-
-| Columna | Notas |
-|---------|-------|
-| `driver_id` | Operador |
-| `parent_user_id` | Superior en la jerarquía |
-| `agent_id` | Agente |
-| `hierarchy_level` | 1 = directo |
-| `default_comm_type` / `default_comm_value` | Comisión por defecto |
-| `default_parcel_comm_value` | Comisión de encomiendas |
-| `is_active` | |
-
-`@@unique([driver_id, parent_user_id, agent_id])`.
-
-#### `trip_agent_permissions`
-
-Override de comisión por viaje. `@@unique([trip_id, agent_id])`.
-
-#### `bookings`
-
-| Grupo | Columnas |
-|-------|----------|
-| Identidad | `ticket_code` unique (12 chars), `trip_id`, `client_sync_id?` unique |
-| Pasajero | `passenger_user_id?`, `passenger_name`, `passenger_phone`, `has_app_installed` |
-| Venta | `sold_by_user_id`, `agreed_price`, `amount_collected`, `collected_by_user_id?` |
-| Tramos | `boarding_stop_id?`, `alighting_stop_id?`, `exact_dropoff_note?` |
-| Estado | `status`, `boarded_at?`, `boarded_lat?`, `boarded_lng?`, `alighted_at?` |
-
-Índices: `(trip_id)`, `(trip_id, status)`, `(sold_by_user_id)`, `(passenger_phone)`, `(ticket_code)`.
-
-> **Sin `seat_number`.** El viaje es por capacidad, no por asiento.
-
-#### `parcels`
-
-`tracking_code` unique, `trip_id`, `sold_by_user_id`, datos de remitente/destinatario, `delivery_stop_id?`, `description`, `photo_url?`, `fee_amount`, `is_paid`, `status` (string: `pending`, `in_custody`, `delivered`, `transferred`), `delivered_at?`, `client_sync_id?` unique.
-
-> `status` es `varchar`, no enum. Es deuda: debería migrarse a un enum `ParcelStatus`.
-
-#### `commission_ledger`
+### 4.1 `ledger_accounts`
 
 | Columna | Tipo | Notas |
-|---------|------|-------|
-| `trip_id` | `uuid` FK | Cascade |
-| `booking_id` / `parcel_id` | `uuid` nullable | Origen de la comisión |
-| `payer_user_id` | `uuid` FK | |
-| `beneficiary_user_id` | `uuid` FK | |
-| `hierarchy_level` | `int` | |
-| `gross_commission` | `int` | Unidades menores |
-| `ceded_to_subagents` | `int` default `0` | |
-| `net_retained` | `int` | |
-| `settlement_status` | `varchar(20)` default `pending` | `pending`, `settled` |
-| `settled_at` | `timestamptz` nullable | |
+|---|---|---|
+| `id` | `uuid` PK | |
+| `tenant_type` | `text` | `platform`, `business`, `driver` |
+| `tenant_id` | `uuid` nullable | |
+| `owner_type` | `text` | `platform`, `business`, `driver`, `agent`, `courier`, `customer` |
+| `owner_id` | `uuid` | |
+| `account_type` | `text` | `asset`, `liability`, `revenue`, `expense`, `clearing`, `equity` |
+| `currency` | `char(3)` | |
+| `normal_side` | `text` | `debit`, `credit` |
+| `status` | `text` | `active`, `frozen`, `closed` |
+| `created_at` | `timestamptz` | |
 
-Índices: `(trip_id)`, `(beneficiary_user_id)`, `(settlement_status)`.
+**Unique:** `uq_ledger_accounts_owner_currency (owner_type, owner_id, account_type, currency)`.
 
-> Ledger **separado** de `wallet_transactions`. No se mezclan comisiones de transporte con wallets SaaS.
+### 4.2 `ledger_transactions`
 
-#### `trip_messages`
+| Columna | Tipo | Notas |
+|---|---|---|
+| `id` | `uuid` PK | |
+| `tenant_type` | `text` | |
+| `tenant_id` | `uuid` | |
+| `type` | `text` | `sale`, `commission`, `payment`, `discount`, `adjustment`, `reversal`, `settlement`, `cash_closing` |
+| `reference_type` | `text` | `order`, `trip`, `booking`, `parcel`, `payment`, `statement`, `manual` |
+| `reference_id` | `uuid` | |
+| `currency` | `char(3)` | |
+| `occurred_at` | `timestamptz` | |
+| `status` | `text` | `posted`, `reversed` |
+| `reverses_transaction_id` | `uuid` nullable FK | |
+| `idempotency_key` | `text` | |
+| `created_by` | `uuid` | |
+| `metadata` | `jsonb` default `{}` | |
+| `created_at` | `timestamptz` | |
 
-`trip_id`, `sender_id`, `recipient_id?`, `booking_id?`, `category`, `transport` (`WEBSOCKET`, `BLE_OFFLINE`, `SMS_FALLBACK`), `content`, `countdown_seconds?`, `client_sync_id?` unique.
+**Unique:** `uq_ledger_transactions_idem (tenant_type, tenant_id, idempotency_key)`.
+**Índices:** `(tenant_type, tenant_id, occurred_at)`, `(reference_type, reference_id)`.
 
-#### `terminal_alert_acks`
+### 4.3 `ledger_entries`
 
-`message_id`, `booking_id`, `ack_status` (`read`, `on_my_way`, `on_board`), `transport`, `responded_at`. `@@unique([message_id, booking_id])`.
+| Columna | Tipo | Notas |
+|---|---|---|
+| `id` | `uuid` PK | |
+| `transaction_id` | `uuid` FK | `ON DELETE RESTRICT` |
+| `account_id` | `uuid` FK | `ON DELETE RESTRICT` |
+| `direction` | `text` | `debit`, `credit` |
+| `amount_minor` | `bigint` | `> 0` |
+| `created_at` | `timestamptz` | |
 
-#### `trip_reviews`
+**Índices:** `(transaction_id)`, `(account_id, created_at)`.
+**Checks:** `amount_minor > 0`, `direction in ('debit','credit')`.
 
-`trip_id`, `booking_id?`, `reviewer_id`, `target_type`, `target_id`, `rating` (1–5), `tags[]`, `comment`.
-`@@unique([trip_id, reviewer_id, target_type, target_id])`.
+**Inmutabilidad:**
 
-#### `operator_subscriptions`
+```sql
+CREATE OR REPLACE FUNCTION forbid_mutation() RETURNS trigger AS $$
+BEGIN
+  RAISE EXCEPTION 'ledger is append-only';
+END;
+$$ LANGUAGE plpgsql;
 
-`driver_id`, `plan_name`, `monthly_fee`, `per_passenger_fee`, `prepaid_balance`, `status` (`active`, `past_due`, `suspended`), `valid_until`.
-
----
-
-## 4. Relaciones Principales
-
+CREATE TRIGGER ledger_entries_no_update
+BEFORE UPDATE OR DELETE ON ledger_entries
+FOR EACH ROW EXECUTE FUNCTION forbid_mutation();
 ```
-User ──◀ BusinessMember ▶── Business
-                                  │
-        ┌─────────────────────────┼──────────────────────────┐
-        ▼                         ▼                          ▼
-      Item                     Order                      Wallet
-        │                         │                          │
-        ▼                         ▼                          ▼
-   StockEvent                OrderItem              WalletTransaction
-                                  │                          │
-                                  ▼                          ▼
-                             OrderEvent                  Settlement
 
-User(driver) ──◀ Vehicle ──◀ Trip ──◀ TripStop
-                               │
-       ┌───────────┬───────────┼───────────┬────────────┐
-       ▼           ▼           ▼           ▼            ▼
-    Booking     Parcel   CommissionLedger TripMessage  TripReview
-       │                       │
-       ▼                       ▼
- TerminalAlertAck          (ledger separado)
+**Balance diferido:**
+
+```sql
+CREATE CONSTRAINT TRIGGER ledger_transaction_balanced
+AFTER INSERT ON ledger_entries
+DEFERRABLE INITIALLY DEFERRED
+FOR EACH ROW EXECUTE FUNCTION check_transaction_balanced();
 ```
 
+### 4.4 `statements`
+
+| Columna | Tipo | Notas |
+|---|---|---|
+| `id` | `uuid` PK | |
+| `account_id` | `uuid` FK | |
+| `period_start` / `period_end` | `date` | |
+| `opening_balance_minor` / `closing_balance_minor` | `bigint` | |
+| `currency` | `char(3)` | |
+| `status` | `text` | `draft`, `issued`, `closed` |
+| `pdf_url` | `text` nullable | |
+| `generated_at` | `timestamptz` | |
+
+**Unique:** `(account_id, period_start, period_end)`.
+
+### 4.5 `payment_records`
+
+| Columna | Tipo | Notas |
+|---|---|---|
+| `id` | `uuid` PK | |
+| `tenant_type` / `tenant_id` | `text` / `uuid` | |
+| `payer_account_id` / `payee_account_id` | `uuid` FK | |
+| `amount_minor` / `currency` | `bigint` / `char(3)` | |
+| `method` | `text` | `cash`, `transfer`, `mobile`, `other` |
+| `reference` | `text` nullable | |
+| `evidence_url` | `text` not null | |
+| `status` | `text` | `recorded`, `confirmed`, `disputed`, `voided` |
+| `occurred_at` | `timestamptz` | |
+| `recorded_by` / `confirmed_by` | `uuid` / `uuid` nullable | |
+| `confirmed_at` | `timestamptz` nullable | |
+| `idempotency_key` | `text` | |
+| `ledger_transaction_id` | `uuid` nullable FK | |
+| `created_at` | `timestamptz` | |
+
+**Unique:** `(tenant_type, tenant_id, idempotency_key)`.
+**Check:** `payer_account_id <> payee_account_id`.
+
+### 4.6 `discounts`
+
+| Columna | Tipo | Notas |
+|---|---|---|
+| `id` | `uuid` PK | |
+| `tenant_type` / `tenant_id` | `text` / `uuid` | |
+| `account_id` | `uuid` FK | |
+| `scope` | `text` | `promotional`, `early_payment`, `forgiveness`, `adjustment` |
+| `reason` | `text` | |
+| `amount_minor` / `currency` | `bigint` / `char(3)` | |
+| `authorized_by` | `uuid` | |
+| `ledger_transaction_id` | `uuid` FK | |
+| `status` | `text` | `active`, `reversed` |
+| `created_at` | `timestamptz` | |
+
+### 4.7 `ledger_disputes`
+
+| Columna | Tipo | Notas |
+|---|---|---|
+| `id` | `uuid` PK | |
+| `tenant_type` / `tenant_id` | `text` / `uuid` | |
+| `transaction_id` / `payment_id` | `uuid` nullable | |
+| `opened_by` | `uuid` | |
+| `reason` | `text` | |
+| `evidence_url` | `text` | |
+| `status` | `text` | `open`, `resolved`, `rejected` |
+| `resolution` | `text` nullable | |
+| `resolved_by` / `resolved_at` | `uuid` / `timestamptz` nullable | |
+
+**Check:** `transaction_id is not null or payment_id is not null`.
+
+### 4.8 `cash_closings`
+
+| Columna | Tipo | Notas |
+|---|---|---|
+| `id` | `uuid` PK | |
+| `tenant_type` / `tenant_id` | `text` / `uuid` | |
+| `actor_id` | `uuid` | |
+| `trip_id` | `uuid` nullable | |
+| `currency` | `char(3)` | |
+| `expected_amount_minor` / `counted_amount_minor` / `difference_minor` | `bigint` | |
+| `status` | `text` | `open`, `balanced`, `shortage`, `overage`, `disputed` |
+| `evidence_url` | `text` nullable | |
+| `closed_at` | `timestamptz` | |
+
+### 4.9 `period_closes`
+
+| Columna | Tipo | Notas |
+|---|---|---|
+| `id` | `uuid` PK | |
+| `tenant_type` / `tenant_id` | `text` / `uuid` | |
+| `period_start` / `period_end` | `date` | |
+| `status` | `text` | `closed`, `reopened` |
+| `closed_by` / `closed_at` | `uuid` / `timestamptz` | |
+| `reopened_by` / `reopened_at` | `uuid` / `timestamptz` nullable | |
+| `reason` | `text` nullable | |
+
+**Unique:** `(tenant_type, tenant_id, period_start, period_end)`.
+
 ---
 
-## 5. Índices y Rendimiento
+## 5. Catálogo y Órdenes
 
-| Tabla | Índice | Uso |
-|-------|--------|-----|
-| `orders` | `(business_id, status)` | Bandeja por estado |
-| `orders` | `(business_id, created_at)` | Historial paginado |
-| `orders` | `(expires_at)` | Worker de expiración |
-| `orders` | `(qr_token)` | Scan |
-| `orders` | `(customer_phone)` | Historial del cliente |
-| `wallet_transactions` | `(wallet_id, created_at)` | Extracto |
-| `settlements` | `(business_id, status)` | Bandeja de liquidaciones |
-| `trips` | `(driver_id, status)` | Panel del operador |
-| `bookings` | `(trip_id, status)` | Manifiesto |
-| `bookings` | `(ticket_code)` | Abordaje |
-| `commission_ledger` | `(beneficiary_user_id)` | Comisiones por agente |
+### 5.1 `items`
 
-**Consultas cursor-based:** el backend usa `take: n + 1` y `cursor: { id }` para detectar `hasMore`. No hay paginación por offset.
+| Columna | Tipo | Notas |
+|---|---|---|
+| `id` | `uuid` PK | |
+| `business_id` | `uuid` FK | |
+| `type` | `text` | `physical_product`, `ticket_passage`, `restaurant_promo` |
+| `name` / `slug` | `varchar` | |
+| `description` | `text` nullable | |
+| `base_price_minor` | `bigint` | |
+| `currency` | `char(3)` | |
+| `commission_minor` | `bigint` | C_gestor |
+| `stock_quantity` | `int` nullable | null = ilimitado |
+| `unlimited_stock` | `boolean` default false | |
+| `details` | `jsonb` | Validado por tipo |
+| `visibility` | `text` | `public`, `approval_required` |
+| `status` | `text` | `draft`, `active`, `archived` |
+| `version` | `int` default 1 | Optimistic locking |
+| `created_at` / `updated_at` | `timestamptz` | |
+
+Índices: `(business_id, status)`, `(business_id, type)`, `idx_items_name_trgm`.
+
+### 5.2 `stock_events`
+
+| Columna | Tipo | Notas |
+|---|---|---|
+| `id` | `uuid` PK | |
+| `item_id` | `uuid` FK | |
+| `delta` | `int` | |
+| `reason` | `text` | `sale`, `restock`, `adjustment`, `expiry` |
+| `reference_id` | `uuid` nullable | |
+| `actor_id` | `uuid` | |
+| `created_at` | `timestamptz` | |
+
+### 5.3 `orders`
+
+| Columna | Tipo | Notas |
+|---|---|---|
+| `id` | `uuid` PK | |
+| `business_id` | `uuid` FK | |
+| `customer_id` | `uuid` nullable | |
+| `customer_name` / `customer_phone` | `varchar` | |
+| `status` | `text` | `reserved`, `at_counter`, `paid`, `in_transit`, `completed`, `cancelled`, `expired` |
+| `delivery_type` | `text` | `pickup`, `delivery` |
+| `delivery_address` | `text` nullable | Dirección de entrega |
+| `delivery_location` | `geography(Point,4326)` nullable | Coordenadas |
+| `currency` | `char(3)` | |
+| `base_price_minor` / `final_price_minor` | `bigint` | |
+| `commission_minor` / `saas_fee_minor` / `delivery_fee_minor` | `bigint` | |
+| `qr_token_hash` | `text` | |
+| `pickup_pin_hash` | `text` | PIN proveedor→mensajero (argon2id) |
+| `closing_pin_hash` | `text` | PIN de entrega al cliente (argon2id) |
+| `pin_attempts` | `int` default 0 | Rate limit por orden |
+| `public_token` | `uuid` | Magic link |
+| `expires_at` | `timestamptz` | |
+| `paid_at` / `completed_at` / `cancelled_at` | `timestamptz` nullable | |
+| `created_at` / `updated_at` | `timestamptz` | |
+
+Índices: `(business_id, status, created_at)`, `(public_token)`, `(expires_at) where status='reserved'`.
+
+### 5.4 `order_items`
+
+| Columna | Tipo | Notas |
+|---|---|---|
+| `id` | `uuid` PK | |
+| `order_id` | `uuid` FK | |
+| `item_id` | `uuid` FK | |
+| `quantity` | `int` | |
+| `unit_price_minor` | `bigint` | Congelado |
+| `total_minor` | `bigint` | Congelado |
+| `details` | `jsonb` | Variante |
+| `passenger_data` | `jsonb` nullable | Formulario de `ticket_passage` |
+
+### 5.5 `order_events`
+
+| Columna | Tipo | Notas |
+|---|---|---|
+| `id` | `uuid` PK | |
+| `order_id` | `uuid` FK | |
+| `type` | `text` | `created`, `scan`, `pin_verified`, `paid`, `cancelled`, `expired` |
+| `from_status` / `to_status` | `text` nullable | |
+| `actor_id` | `uuid` nullable | |
+| `actor_role` | `text` | |
+| `metadata` | `jsonb` | |
+| `created_at` | `timestamptz` | |
+
+**Regla:** append-only; sin `UPDATE`/`DELETE`.
+
+### 5.6 `agent_landings`
+
+| Columna | Tipo | Notas |
+|---|---|---|
+| `id` | `uuid` PK | |
+| `agent_id` | `uuid` | |
+| `slug` | `varchar(64)` unique | |
+| `title` / `bio` | `text` | |
+| `theme` | `jsonb` | |
+| `status` | `text` | `draft`, `published`, `archived` |
+| `created_at` / `updated_at` | `timestamptz` | |
+
+### 5.7 `appointments`
+
+| Columna | Tipo | Notas |
+|---|---|---|
+| `id` | `uuid` PK | |
+| `landing_id` | `uuid` FK | |
+| `customer_name` / `customer_phone` | `varchar` | |
+| `type` | `text` | `service`, `trip`, `reservation`, `consultation` |
+| `status` | `text` | `pending`, `confirmed`, `cancelled`, `completed`, `no_show`, `auto_expired` |
+| `scheduled_at` | `timestamptz` | |
+| `details` | `jsonb` | |
+| `created_at` / `updated_at` | `timestamptz` | |
 
 ---
 
-## 6. Reglas del Ledger Financiero
+## 6. Transporte
 
-1. **Inmutabilidad:** no `UPDATE`/`DELETE` en `orders`, `order_events`, `wallets`, `wallet_transactions`, `settlements`, `commission_ledger`.
-2. **Unidades menores:** todos los montos son `Int`. Nunca `Float`/`Decimal` para dinero.
-3. **Sin conversión implícita:** cada wallet está atada a una `currency`. Convertir requiere un settlement explícito.
-4. **Idempotencia:** `wallet_transactions.idempotency_key` es unique. Los reintentos devuelven la misma transacción.
-5. **Doble confirmación:** un settlement solo pasa a `CONFIRMED` cuando el solicitante confirma la recepción.
-6. **Auditoría:** cada transición de orden crea un `order_event` con actor, rol, timestamp de dispositivo y metadata.
+### 6.1 `vehicles`
+
+| Columna | Tipo | Notas |
+|---|---|---|
+| `id` | `uuid` PK | |
+| `driver_id` | `uuid` | Tenant |
+| `plate_number` | `varchar(20)` unique | |
+| `model_name` | `varchar(80)` | |
+| `total_capacity` | `int` | |
+| `status` | `text` | `active`, `maintenance`, `retired` |
+| `created_at` / `updated_at` | `timestamptz` | |
+
+### 6.2 `trips`
+
+| Columna | Tipo | Notas |
+|---|---|---|
+| `id` | `uuid` PK | |
+| `driver_id` | `uuid` | Tenant |
+| `vehicle_id` | `uuid` FK | |
+| `origin_name` / `destination_name` | `varchar` | |
+| `origin_location` / `destination_location` | `geography(Point,4326)` | |
+| `departure_at` / `arrival_estimated_at` | `timestamptz` | |
+| `status` | `text` | `scheduled`, `boarding`, `in_transit`, `terminal_stop`, `delayed`, `breakdown`, `transferred`, `finished`, `cancelled` |
+| `total_capacity` / `available_capacity` | `int` | |
+| `base_price_minor` | `bigint` | |
+| `currency` | `char(3)` | |
+| `version` | `int` default 1 | |
+| `created_at` / `updated_at` | `timestamptz` | |
+
+Índices: `(driver_id, departure_at)`, `(status, departure_at)`, GIST en locations.
+
+### 6.3 `trip_stops`
+
+| Columna | Tipo | Notas |
+|---|---|---|
+| `id` | `uuid` PK | |
+| `trip_id` | `uuid` FK | |
+| `name` | `varchar` | |
+| `location` | `geography(Point,4326)` | |
+| `sequence` | `int` | |
+| `price_from_origin_minor` | `bigint` | |
+| `stop_type` | `text` | `pickup`, `parcel`, `rest`, `destination` |
+| `created_at` | `timestamptz` | |
+
+**Unique:** `(trip_id, sequence)`.
+
+### 6.4 `bookings`
+
+| Columna | Tipo | Notas |
+|---|---|---|
+| `id` | `uuid` PK | |
+| `trip_id` | `uuid` FK | |
+| `passenger_name` / `passenger_phone` | `varchar` | |
+| `passenger_id_number` | `varchar` nullable | |
+| `origin_stop_id` / `destination_stop_id` | `uuid` FK | |
+| `status` | `text` | `reserved`, `boarded`, `alighted`, `no_show`, `cancelled`, `transferred` |
+| `amount_collected_minor` | `bigint` | |
+| `currency` | `char(3)` | |
+| `sold_by_user_id` | `uuid` | Validado por servidor |
+| `qr_token_hash` | `text` | |
+| `boarded_at` / `alighted_at` | `timestamptz` nullable | |
+| `created_at` / `updated_at` | `timestamptz` | |
+
+Índices: `(trip_id, status)`, `(sold_by_user_id, created_at)`.
+
+### 6.5 `parcels`
+
+| Columna | Tipo | Notas |
+|---|---|---|
+| `id` | `uuid` PK | |
+| `trip_id` | `uuid` nullable FK | |
+| `tracking_code` | `varchar(20)` unique | |
+| `sender_name` / `sender_phone` | `varchar` | |
+| `recipient_name` / `recipient_phone` | `varchar` | |
+| `status` | `text` | `registered`, `in_transit`, `arrived`, `delivered`, `cancelled`, `lost`, `returned` |
+| `amount_minor` / `currency` | `bigint` / `char(3)` | |
+| `cod_amount_minor` | `bigint` default 0 | |
+| `custody_events` | `jsonb` | Cadena de custodia |
+| `created_at` / `updated_at` | `timestamptz` | |
+
+### 6.6 `agent_network_links`
+
+| Columna | Tipo | Notas |
+|---|---|---|
+| `id` | `uuid` PK | |
+| `driver_id` | `uuid` | |
+| `agent_id` | `uuid` | |
+| `parent_agent_id` | `uuid` nullable | Jerarquía |
+| `commission_type` | `text` | `fixed`, `percentage`, `tiered`, `hybrid` |
+| `commission_value_minor` | `bigint` nullable | Monto fijo en unidad menor |
+| `commission_bps` | `int` nullable | Porcentaje en basis points (`1000 = 10 %`) |
+| `status` | `text` | `active`, `suspended`, `revoked` |
+| `created_at` / `updated_at` | `timestamptz` | |
+
+**Unique:** `(driver_id, agent_id, parent_agent_id)`.
+
+### 6.7 `trip_agent_permissions`
+
+| Columna | Tipo | Notas |
+|---|---|---|
+| `id` | `uuid` PK | |
+| `trip_id` | `uuid` FK | |
+| `agent_id` | `uuid` | |
+| `parent_agent_id` | `uuid` nullable | |
+| `commission_type` | `text` | `fixed`, `percentage`, `tiered`, `hybrid` |
+| `commission_value_minor` / `commission_bps` | `bigint` / `int` nullable | Override |
+| `can_sell` / `can_settle` | `boolean` | |
+| `created_at` | `timestamptz` | |
+
+**Unique:** `(trip_id, agent_id)`.
+
+### 6.8 `commission_ledger`
+
+| Columna | Tipo | Notas |
+|---|---|---|
+| `id` | `uuid` PK | |
+| `trip_id` | `uuid` FK | |
+| `booking_id` | `uuid` nullable FK | |
+| `parcel_id` | `uuid` nullable FK | |
+| `beneficiary_id` | `uuid` | |
+| `level` | `int` | 1..N |
+| `gross_minor` / `ceded_minor` / `net_retained_minor` | `bigint` | |
+| `currency` | `char(3)` | |
+| `ledger_transaction_id` | `uuid` FK | |
+| `created_at` | `timestamptz` | |
+
+**Unique:** `(booking_id, beneficiary_id, level)`.
+**Invariante:** `Σ net_retained = comisión total` por booking.
+
+### 6.9 `trip_messages` / `trip_reviews`
+
+`trip_messages`: `id`, `trip_id`, `sender_id`, `category`, `transport`, `content`, `created_at`.
+
+`trip_reviews`: `id`, `trip_id`, `reviewer_id`, `target_type`, `target_id`, `rating`, `comment`, `created_at`.
+
+**Unique:** `(trip_id, reviewer_id, target_type, target_id)`.
 
 ---
 
-## 7. Multi-Tenancy y RLS
+## 7. Infraestructura Transversal
 
-### 7.1 Estado actual
+### 7.1 `idempotency_keys`
 
-- El filtro de aplicación por `business_id` es **obligatorio** y se hace en los servicios.
-- `BusinessScopeGuard` valida la membresía, pero lee `businessId` también de body/query (deuda).
-- La extensión Prisma existe (`prisma.extension.ts`), pero `PrismaService` **ignora el retorno de `$extends`**, así que no está aplicada.
-- El contexto de tenant se guarda en un singleton (`currentBusinessId`), lo que genera race conditions entre requests.
+| Columna | Tipo | Notas |
+|---|---|---|
+| `id` | `uuid` PK | |
+| `tenant_type` / `tenant_id` | `text` / `uuid` | |
+| `key` | `text` | |
+| `request_hash` | `text` | Detecta body distinto |
+| `response_code` | `int` | |
+| `response_body` | `jsonb` | |
+| `created_at` / `expires_at` | `timestamptz` | |
 
-### 7.2 RLS: no implementado
+**Unique:** `(tenant_type, tenant_id, key)`.
 
-**No hay políticas RLS en `prisma/migrations`.** No existe `current_setting('app.current_business_id')` ni `SET LOCAL` en el código.
+### 7.2 `outbox_events`
 
-Diseño objetivo (no aplicado):
+| Columna | Tipo | Notas |
+|---|---|---|
+| `id` | `uuid` PK | |
+| `aggregate_type` / `aggregate_id` | `text` / `uuid` | |
+| `event_type` | `text` | |
+| `payload` | `jsonb` | |
+| `status` | `text` | `pending`, `published`, `failed` |
+| `attempts` | `int` default 0 | |
+| `available_at` | `timestamptz` | |
+| `published_at` | `timestamptz` nullable | |
+| `created_at` | `timestamptz` | |
+
+Índice: `(status, available_at)`.
+
+### 7.3 `change_log`
+
+| Columna | Tipo | Notas |
+|---|---|---|
+| `id` | `bigserial` PK | Cursor monotónico |
+| `tenant_type` / `tenant_id` | `text` / `uuid` | |
+| `entity_type` / `entity_id` | `text` / `uuid` | |
+| `operation` | `text` | `create`, `update`, `delete` |
+| `version` | `int` | |
+| `payload` | `jsonb` | |
+| `created_at` | `timestamptz` | |
+
+Índice: `(tenant_type, tenant_id, id)`.
+
+### 7.4 `security_events`
+
+| Columna | Tipo | Notas |
+|---|---|---|
+| `id` | `uuid` PK | |
+| `user_id` | `uuid` nullable | |
+| `event_type` | `text` | `login_failed`, `token_reuse`, `scope_denied`, `admin_action` |
+| `ip` | `inet` | |
+| `user_agent` | `text` | |
+| `metadata` | `jsonb` | |
+| `created_at` | `timestamptz` | |
+
+### 7.5 `feature_flags`
+
+| Columna | Tipo | Notas |
+|---|---|---|
+| `key` | `text` PK | |
+| `enabled` | `boolean` | |
+| `rollout` | `int` | 0..100 |
+| `rules` | `jsonb` | |
+| `updated_at` | `timestamptz` | |
+
+---
+
+## 8. RLS y Aislamiento
 
 ```sql
 ALTER TABLE orders ENABLE ROW LEVEL SECURITY;
@@ -670,73 +644,83 @@ CREATE POLICY tenant_isolation ON orders
   USING (business_id = current_setting('app.current_business_id')::uuid);
 ```
 
-Para que funcione, la sesión debe hacer `SET LOCAL app.current_business_id` dentro de la misma transacción. Un singleton en memoria no es suficiente.
-
-### 7.3 Función `get_subordinate_agents()`
-
-Diseñada para privacidad jerárquica del transporte. **No está migrada.** Sin ella, la jerarquía de agentes debe resolverse en aplicación (y hoy no hay módulo de transporte).
-
----
-
-## 8. Migraciones
-
-| Migración | Contenido |
-|-----------|-----------|
-| `20261128160935_init` | Esquema SaaS base |
-| `20261128162034_agent_landing_appointments` | Landings y citas |
-| `20261128164728_fix_magic_link_token_length` | `magic_link_token` a `text` |
-| `20261128191557_make_chat_thread_business_optional` | `chat_threads.business_id` nullable |
-| `20261129161145_transport_domain` | Tablas de transporte |
-
-Comandos:
-
-```bash
-pnpm --filter @nexored/backend db:migrate        # desarrollo
-pnpm --filter @nexored/backend db:migrate:deploy # producción/CI
-pnpm --filter @nexored/backend db:generate
-```
-
-> **Nunca** uses `prisma db push` en producción. `db:push` existe en scripts para prototipos locales.
+- `SET LOCAL app.current_business_id` dentro de la transacción.
+- `SET LOCAL app.current_driver_id` para transporte.
+- El rol de aplicación **no** es superusuario ni `BYPASSRLS`.
+- Tests dedicados: usuario A no ve datos de B; usuario A no escribe en B.
 
 ---
 
-## 9. Tablas que **no** existen
+## 9. Índices y Rendimiento
 
-Para evitar suposiciones al implementar:
+| Tabla | Índice | Uso |
+|---|---|---|
+| `orders` | `(business_id, status, created_at desc)` | Listado |
+| `orders` | `(expires_at) where status='reserved'` | Job TTL |
+| `ledger_entries` | `(account_id, created_at)` | Estado de cuenta |
+| `ledger_transactions` | `(tenant_type, tenant_id, occurred_at)` | Reportes |
+| `bookings` | `(trip_id, status)` | Manifiesto |
+| `trips` | `(driver_id, departure_at)` | Agenda |
+| `gps_pings` | `(trip_id, recorded_at desc)` + GIST | Tracking |
+| `change_log` | `(tenant_type, tenant_id, id)` | Sync delta |
+| `outbox_events` | `(status, available_at)` | Worker |
 
-| Tabla | Estado | Nota |
-|-------|--------|------|
-| `payments` | ❌ No existe | El pago se registra en `orders`/`order_events` |
-| `idempotency_keys` | ❌ No existe | Solo `wallet_transactions.idempotency_key` |
-| `outbox` / `sync_outbox` | ❌ No existe | El sync offline es diseño, no esquema |
-| `sync_queue` | ❌ No existe en backend | Vive en Drift (mobile) |
-| `notifications` | ❌ No existe | Los eventos van por Socket.io |
-| `order_settlements` | ❌ No existe | Los settlements son retiros de wallet |
-| `seat_number` | ❌ No existe | Transporte es por capacidad |
-| `rls_policies` | ❌ No existe | RLS pendiente |
-| `get_subordinate_agents()` | ❌ No migrada | Función pendiente |
-
----
-
-## 10. Deuda Técnica del Esquema
-
-| # | Problema | Impacto |
-|---|----------|---------|
-| 1 | `OrderEvent.actor_role` no admite `SYSTEM` y `actor_id` es NOT NULL | La expiración TTL no puede auditarse correctamente |
-| 2 | `Parcel.status` es `varchar`, no enum | Estados inválidos posibles |
-| 3 | `CommissionLedger.settlement_status` es `varchar` | Idem |
-| 4 | `ReputationScore` no tiene job de cálculo | Métricas obsoletas |
-| 5 | `AppointmentStatus.AUTO_EXPIRED` sin worker | Citas vencidas quedan `PENDING` |
-| 6 | Sin `unlimited_stock` | Ítems digitales no pueden representarse |
-| 7 | Sin RLS | Defensa en profundidad ausente |
-| 8 | Sin `get_subordinate_agents()` | Privacidad jerárquica no operativa |
-| 9 | `Appointment.details` sin validación | Datos inconsistentes |
-| 10 | `chat_threads.business_id` nullable | Hilos huérfanos posibles |
-
-Ver [`AGENTS.md`](../AGENTS.md) §11 para el plan de corrección.
+**Reglas:** toda query de listado tiene índice; `EXPLAIN ANALYZE` antes de mergear reportes; particionar `gps_pings` y `security_events` por mes cuando superen 10 M de filas.
 
 ---
 
-**Última actualización**: 2026-11-29
-**Versión**: 2.0.0
+## 10. Migraciones
+
+- SQL versionado en `apps/backend/migrations/`.
+- Numeración `0001_init.sql`, `0002_ledger.sql`, ...
+- Cada migración tiene `up` y `down` (o plan de rollback documentado).
+- Se aplican con `golang-migrate` en CI y en deploy.
+- **Prohibido** `AutoMigrate` de GORM en producción.
+- Los cambios de esquema se revisan con el humano antes de aplicar.
+
+---
+
+## 11. Datos y Privacidad
+
+| Dato | Clasificación | Retención |
+|---|---|---|
+| Email / teléfono | PII | Mientras la cuenta exista |
+| Documento de identidad | PII sensible | 90 días post-viaje |
+| Evidencia de pago | Financiero | 5 años |
+| GPS | PII de ubicación | 30 días (agregado después) |
+| Logs | Operativo | 30 días |
+| Trazas | Operativo | 7 días |
+| Auditoría | Seguridad | 1 año |
+
+- Cifrado en tránsito (TLS) y en reposo (disco/backups).
+- Signed URLs para evidencia.
+- Borrado por solicitud con anonimización, salvo obligación legal.
+
+Detalle: [`DATA_CLASSIFICATION.md`](DATA_CLASSIFICATION.md).
+
+---
+
+## 12. Diferencias con el Esquema NestJS
+
+| Actual (Prisma) | Nuevo (Go) | Razón |
+|---|---|---|
+| `Wallet` + `WalletTransaction` | `ledger_accounts` + `ledger_transactions` + `ledger_entries` | Doble entrada |
+| `Int` money | `bigint` minor units | Overflow |
+| `Settlement` aislado | `payment_records` + ledger | Evidencia y conciliación |
+| Sin `statements` | `statements` | Transparencia |
+| Sin `discounts` | `discounts` | Requisito |
+| Sin `disputes` | `ledger_disputes` | Resolución |
+| Sin `cash_closings` | `cash_closings` | COD |
+| `prepaid_balance` | Eliminado | Sin prepago |
+| `RefreshToken` simple | `device_sessions` + familia | Seguridad |
+| Sin idempotencia global | `idempotency_keys` | Replays |
+| Sin outbox | `outbox_events` | Eventos confiables |
+| Sin change log | `change_log` | Sync incremental |
+| `Parcel.status` varchar | `text` + check | Corrección |
+| `Item` sin `unlimited_stock` | Agregado | Catálogo |
+
+---
+
+**Última actualización**: 2026-12-02
+**Versión**: 3.0.0
 **Owner**: Principal Engineer — NEXORED

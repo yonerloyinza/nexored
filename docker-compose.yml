@@ -91,8 +91,8 @@ services:
   # ============================================
   backend:
     build:
-      context: ./apps/backend
-      dockerfile: Dockerfile
+      context: .
+      dockerfile: legacy/nestjs-backend/Dockerfile
       target: development
     container_name: nexored-backend
     environment:
@@ -121,8 +121,8 @@ services:
     ports:
       - "3010:3000"
     volumes:
-      - ./apps/backend:/app
-      - /app/node_modules
+      - ./legacy/nestjs-backend:/app/legacy/nestjs-backend
+      - /app/legacy/nestjs-backend/node_modules
     depends_on:
       postgres:
         condition: service_healthy

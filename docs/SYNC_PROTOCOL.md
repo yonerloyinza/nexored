@@ -2,14 +2,14 @@
 
 > Store & Forward para operación sin conectividad.
 >
-> **Estado:** `Planned`. El backend no tiene `POST /sync/batch` ni tabla de outbox. El esquema solo incluye `client_sync_id` unique en `bookings`, `parcels` y `trip_messages`.
+> **Estado:** `Planificado` para el backend Go (Etapa 5). El NestJS no implementa sync real y confía en datos del cliente; ese comportamiento **no se porta**.
 
 ---
 
 ## 1. Principios
 
 1. **Local-first:** la app escribe en Drift y responde de inmediato.
-2. **Cola persistente:** todo cambio se guarda en `sync_queue` antes de intentar la red.
+2. **Cola persistente:** todo cambio se guarda en `sync_outbox` antes de intentar la red.
 3. **Idempotencia:** cada evento lleva `client_sync_id` (UUID v4) único.
 4. **Reintento con backoff:** exponencial con jitter.
 5. **Autoridad:** el servidor gana en finanzas; last-write-wins en no financiero.
@@ -17,7 +17,7 @@
 
 ---
 
-## 2. Cola Local (`sync_queue`)
+## 2. Cola Local (`sync_outbox`)
 
 | Columna | Tipo | Notas |
 |---------|------|-------|
@@ -43,17 +43,17 @@
 
 ```json
 {
-  "deviceId": "uuid",
-  "appVersion": "1.4.0",
+  "device_id": "uuid",
+  "app_version": "1.4.0",
   "events": [
     {
-      "clientSyncId": "uuid",
-      "entityType": "booking",
-      "entityId": "uuid",
+      "client_sync_id": "uuid",
+      "entity_type": "booking",
+      "entity_id": "uuid",
       "operation": "board",
-      "deviceTimestamp": "2026-11-29T12:00:00Z",
+      "device_timestamp": "2026-11-29T12:00:00Z",
       "payload": {
-        "ticketCode": "ABC123",
+        "ticket_code": "ABC123",
         "lat": 23.1136,
         "lng": -82.3666
       }
@@ -70,9 +70,9 @@
     "accepted": ["uuid"],
     "duplicated": ["uuid"],
     "rejected": [
-      { "clientSyncId": "uuid", "code": "CONFLICT", "message": "Booking already boarded" }
+      { "client_sync_id": "uuid", "code": "CONFLICT", "message": "Booking already boarded" }
     ],
-    "serverCursor": "2026-11-29T12:00:05Z"
+    "server_cursor": "2026-11-29T12:00:05Z"
   }
 }
 ```
@@ -82,7 +82,7 @@
 | `accepted` | Aplicado |
 | `duplicated` | Ya existía por `client_sync_id`; no se reaplicó |
 | `rejected` | Conflicto o validación; requiere acción |
-| `serverCursor` | Para pull incremental |
+| `server_cursor` | Para pull incremental |
 
 ---
 
@@ -91,7 +91,7 @@
 ```
 UI
  │ 1. Escribe en Drift
- │ 2. Encola en sync_queue (pending)
+ │ 2. Encola en sync_outbox (pending)
  ▼
 Sync Engine (isolate)
  │ 3. Toma lote (máx. 50)
@@ -113,7 +113,7 @@ Servidor
 
 ## 5. Deduplicación
 
-- `client_sync_id` es unique en `bookings`, `parcels` y `trip_messages`.
+- `client_sync_id` es unique por tenant en la tabla de outbox del servidor.
 - El backend hace `findUnique` antes de crear.
 - Si existe, devuelve `duplicated` con el estado actual; **no** reaplica.
 - Si el `client_sync_id` existe pero el payload difiere, devuelve `CONFLICT`.
@@ -126,7 +126,7 @@ Servidor
 - Si un evento depende de otro (booking antes de board), el cliente envía el lote ordenado.
 - `deviceTimestamp` es informativo; el servidor usa `created_at` para auditoría.
 - Desviación > 10 min se registra en `metadata.clock_skew` y no bloquea.
-- El servidor devuelve `serverCursor` para que el cliente ajuste su reloj.
+- El servidor devuelve `server_cursor` para que el cliente ajuste su reloj.
 
 ---
 
@@ -135,9 +135,9 @@ Servidor
 | Entidad | Estrategia | Detalle |
 |---------|------------|---------|
 | `orders` | Server wins | El cliente no crea órdenes offline en v1 |
-| `wallets` | Server wins | Nunca se edita offline |
-| `settlements` | Server wins | Requiere online |
-| `bookings` | Server valida estado | `RESERVED → BOARDED` es idempotente |
+| `ledger_transactions` | Server wins | Nunca se edita offline |
+| `payment_records` | Server wins | Solo intención offline; confirmación online |
+| `bookings` | Server valida estado | `reserved → boarded` es idempotente |
 | `parcels` | Server valida estado | `in_custody → delivered` |
 | `trip_messages` | Last-write-wins | Merge por `created_at` |
 | `trip_reviews` | Server wins | Unique por target |
@@ -187,7 +187,7 @@ Respuesta:
 {
   "data": {
     "changes": [
-      { "entityType": "booking", "entityId": "uuid", "status": "BOARDED", "updatedAt": "..." }
+      { "entityType": "booking", "entityId": "uuid", "status": "boarded", "updatedAt": "..." }
     ],
     "nextCursor": "..."
   }
@@ -201,11 +201,12 @@ Respuesta:
 ## 10. Seguridad
 
 - El lote se autentica con el access token.
-- El servidor valida que cada `entityId` pertenezca al `driver_id`/`business_id` del usuario.
-- No se confía en `payload.driverId` ni `payload.businessId`.
-- Los `client_sync_id` se validan como UUID v4.
+- El servidor valida que cada `entity_id` pertenezca al `driver_id`/`business_id` del usuario.
+- No se confía en `payload.driver_id`, `payload.trip_id` ni `payload.sold_by_user_id`.
+- Los `client_sync_id` se validan como UUID v7.
 - Límite de lote: 50 eventos; tamaño máximo 256 KB.
 - Rate limit por dispositivo.
+- Operaciones financieras offline solo se aceptan como intención; la confirmación es online.
 
 ---
 
@@ -213,13 +214,15 @@ Respuesta:
 
 | Componente | Estado |
 |------------|--------|
-| `client_sync_id` en schema | ✅ |
-| `sync_queue` en Drift | 🟡 Existe la DB, no la cola completa |
-| `POST /sync/batch` | 🔲 |
-| Dedup en backend | 🔲 |
-| Pull incremental | 🔲 |
-| Resolución de conflictos | 🔲 |
-| Tests offline→online | 🔲 |
+| `client_sync_id` en esquema objetivo | ✅ Diseñado |
+| `sync_outbox` en Drift | 🔲 Etapa 5 |
+| `POST /sync/batch` | 🔲 Etapa 5 |
+| Dedup en backend | 🔲 Etapa 5 |
+| Pull incremental | 🔲 Etapa 5 |
+| Resolución de conflictos | 🔲 Etapa 5 |
+| Tests offline→online | 🔲 Etapa 5 |
+
+> El NestJS no implementa sync real; su lógica de confiar en el payload del cliente se descarta.
 
 ---
 
@@ -233,6 +236,6 @@ Respuesta:
 
 ---
 
-**Última actualización**: 2026-11-29
-**Versión**: 1.0.0 (diseño)
+**Última actualización**: 2026-12-02
+**Versión**: 2.0.0 (diseño)
 **Owner**: Mobile Lead — NEXORED

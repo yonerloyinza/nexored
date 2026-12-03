@@ -71,7 +71,7 @@ jobs:
         uses: codecov/codecov-action@v3
         with:
           token: ${{ secrets.CODECOV_TOKEN }}
-          files: ./apps/backend/coverage/lcov.info
+          files: ./legacy/nestjs-backend/coverage/lcov.info
           flags: backend
 
   # ============================================
@@ -121,17 +121,17 @@ jobs:
         run: pnpm install --frozen-lockfile
 
       - name: Generate Prisma Client
-        run: cd apps/backend && pnpm db:generate
+        run: cd legacy/nestjs-backend && pnpm db:generate
         env:
           DATABASE_URL: postgresql://nexored:nexored@localhost:5433/nexored_test
 
       - name: Run migrations
-        run: cd apps/backend && pnpm db:migrate:deploy
+        run: cd legacy/nestjs-backend && pnpm db:migrate:deploy
         env:
           DATABASE_URL: postgresql://nexored:nexored@localhost:5433/nexored_test
 
       - name: Run E2E tests
-        run: cd apps/backend && pnpm test:e2e
+        run: cd legacy/nestjs-backend && pnpm test:e2e
         env:
           DATABASE_URL: postgresql://nexored:nexored@localhost:5433/nexored_test
           REDIS_URL: redis://localhost:6380
@@ -170,7 +170,7 @@ jobs:
         with:
           name: build-artifacts
           path: |
-            apps/backend/dist
+            legacy/nestjs-backend/dist
             apps/pwa-client/.next
           retention-days: 7
 
@@ -224,7 +224,8 @@ jobs:
       - name: Build and push backend
         uses: docker/build-push-action@v5
         with:
-          context: ./apps/backend
+          context: .
+          file: ./legacy/nestjs-backend/Dockerfile
           push: true
           tags: |
             ghcr.io/${{ github.repository }}/backend:${{ github.sha }}

@@ -1,8 +1,10 @@
 # NEXORED — Especificación de API
 
-> Contratos REST v1, autenticación y eventos Socket.io.
+> Contratos REST v1 y eventos WebSocket del backend Go.
 >
-> **Estado:** los endpoints listados existen en `apps/backend/src/*/*.controller.ts`. Los marcados `Planned` están diseñados pero **no implementados**.
+> **Estado:** especificación objetivo. El backend Go no está implementado. La fuente de verdad definitiva será `apps/backend/api/openapi.yaml` (OpenAPI 3.1), que se crea en la Etapa 0.
+>
+> **Legado:** los contratos del NestJS en `apps/backend/src/*/*.controller.ts` sirven como referencia, no como especificación.
 
 ---
 
@@ -11,13 +13,13 @@
 ### 1.1 Base URL
 
 | Entorno | URL |
-|---------|-----|
-| Local (sin Docker) | `http://localhost:3000/api/v1` |
+|---|---|
+| Local | `http://localhost:3000/api/v1` |
 | Docker Compose | `http://localhost:3010/api/v1` |
 | Staging | `https://staging-api.nexored.app/api/v1` |
 | Producción | `https://api.nexored.app/api/v1` |
 
-El prefijo global es `api` (`app.setGlobalPrefix('api')`) y el versionado es por URI (`VersioningType.URI`, default `1`).
+Prefijo global `/api/v1`. Versionado por URI. Los cambios incompatibles crean `/api/v2`.
 
 ### 1.2 Formato de éxito
 
@@ -26,89 +28,112 @@ El prefijo global es `api` (`app.setGlobalPrefix('api')`) y el versionado es por
   "data": {},
   "meta": {
     "cursor": "uuid|null",
-    "hasMore": false
+    "has_more": false
   }
 }
 ```
 
-`TransformInterceptor` envuelve las respuestas en `data`. `meta` solo aparece en listados paginados.
+`meta` solo aparece en listados paginados.
 
 ### 1.3 Formato de error
 
 ```json
 {
   "error": {
-    "code": "CONFLICT",
+    "code": "ORDER_INVALID_TRANSITION",
     "message": "Order is not in a valid state for this transition",
-    "details": {}
+    "details": {},
+    "request_id": "req_01H..."
   }
 }
 ```
 
-Códigos usados por `HttpExceptionFilter`:
-
 | HTTP | `code` típico | Causa |
-|------|---------------|-------|
-| 400 | `VALIDATION_ERROR` | Query Prisma inválida o request malformado |
+|---|---|---|
+| 400 | `VALIDATION_ERROR` | Request malformado |
 | 401 | `UNAUTHORIZED` | Token ausente/expirado |
-| 403 | `FORBIDDEN` | Sin membresía o rol insuficiente |
+| 403 | `FORBIDDEN` | Sin membresía, rol o scope |
 | 404 | `NOT_FOUND` | Recurso inexistente |
-| 409 | `CONFLICT` | Transición inválida, QR duplicado, unique constraint |
-| 422 | `VALIDATION_ERROR` | DTO inválido (`ValidationPipe`) |
+| 409 | `CONFLICT` | Transición inválida, unique, idempotencia |
+| 422 | `UNPROCESSABLE_ENTITY` | Regla de negocio violada |
+| 429 | `RATE_LIMITED` | Límite excedido |
 | 500 | `INTERNAL_ERROR` | Error no controlado |
 
-### 1.4 Validación
+Los `code` son estables y documentados en `docs/ERROR_CATALOG.md`.
 
-`ValidationPipe` global:
-
-```ts
-new ValidationPipe({
-  whitelist: true,
-  forbidNonWhitelisted: true,
-  transform: true,
-  transformOptions: { enableImplicitConversion: true },
-  errorHttpStatusCode: 422,
-})
-```
-
-- Campos desconocidos ⇒ **422**.
-- Los DTOs de los controladores son tipos inline; **no** hay `class-validator` en todos los endpoints todavía. La validación profunda es deuda.
-
-### 1.5 Autenticación
+### 1.4 Autenticación
 
 | Uso | Mecanismo |
-|-----|-----------|
+|---|---|
 | Access token | `Authorization: Bearer <access_token>` (15 min) |
-| Refresh (web) | Cookie `refresh_token` HttpOnly, `SameSite=Strict`, `Secure` en producción |
-| Refresh (mobile) | Header `x-refresh-token` |
+| Refresh web | Cookie `refresh_token` HttpOnly, `SameSite=Strict`, `Secure` |
+| Refresh mobile | Header `x-refresh-token` |
 | OTP | `POST /auth/otp/request` + `POST /auth/otp/verify` |
-| Magic link | Servicio interno; **endpoints HTTP pendientes** |
+| Magic link | `POST /auth/magic-link/request` + `POST /auth/magic-link/verify` |
+| Dispositivo | `X-Device-Id` en login y refresh |
 
-> **Importante:** `POST /auth/refresh` **no** acepta `Authorization: Bearer <refresh_token>`. Lee la cookie o `x-refresh-token`.
+**Regla:** `POST /auth/refresh` no acepta el refresh token como Bearer.
 
-### 1.6 Idempotencia
+### 1.5 Idempotencia
 
-El decorador `@IdempotencyKey()` lee el header `Idempotency-Key`, pero **no hay persistencia global ni deduplicación**. La única idempotencia real es `wallet_transactions.idempotency_key` (unique) en operaciones de wallet.
+Toda mutación acepta `Idempotency-Key`. El servidor persiste `(tenant, key)` y devuelve la misma respuesta en reintentos.
 
-| Nivel | Estado |
-|-------|--------|
-| Header `Idempotency-Key` en endpoints mutantes | 🟡 Leído, no aplicado |
-| `wallet_transactions.idempotency_key` | ✅ Unique constraint |
-| Tabla global `idempotency_keys` | 🔲 No existe |
+| Nivel | Estado objetivo |
+|---|---|
+| Header en mutaciones | Obligatorio en finanzas y órdenes |
+| Tabla `idempotency_keys` | Global |
+| Replay con body distinto | `409 IDEMPOTENCY_KEY_REUSED` |
 
-### 1.7 Paginación
+### 1.6 Paginación
 
 Cursor-based:
 
 ```
-GET /resource?take=20&cursor=<uuid>
+GET /resource?limit=20&cursor=<opaque>
 ```
 
-El servidor devuelve `take + 1` para calcular `hasMore` y expone `meta.cursor`. No se usa `offset`.
+El servidor devuelve `limit + 1` para calcular `has_more`. No se usa `offset` en listados grandes.
+
+### 1.7 Filtros y orden
+
+- `?status=active`
+- `?from=2026-12-01&to=2026-12-31`
+- `?currency=CUP`
+- `?sort=-created_at`
+- Campos permitidos por recurso; el resto devuelve `400`.
+
+### 1.8 Fechas y moneda
+
+- Fechas ISO 8601 UTC; la UI muestra `America/Havana`.
+- Montos: entero en unidad menor (`amount_minor`) + `currency`.
+- Nunca floats.
+
+### 1.9 Tenancy
+
+- El `business_id`/`driver_id` del path se valida contra el token.
+- IDs en body/query **no autorizan**.
+- Cross-tenant devuelve `404` (no `403`) para no filtrar existencia.
 
 ---
 
 ## 2. Auth
+
+| Método | Ruta | Descripción |
+|---|---|---|
+| `POST` | `/auth/login` | Login email/teléfono + password |
+| `POST` | `/auth/refresh` | Rotación de refresh token |
+| `POST` | `/auth/logout` | Revoca sesión actual |
+| `POST` | `/auth/logout-all` | Revoca todas las sesiones |
+| `POST` | `/auth/otp/request` | Envía OTP |
+| `POST` | `/auth/otp/verify` | Verifica OTP y crea sesión |
+| `POST` | `/auth/magic-link/request` | Envía magic link |
+| `POST` | `/auth/magic-link/verify` | Verifica magic link |
+| `GET` | `/auth/me` | Usuario + scopes |
+| `GET` | `/auth/sessions` | Sesiones activas |
+| `DELETE` | `/auth/sessions/:id` | Revoca sesión |
+| `POST` | `/auth/password/change` | Cambio de password |
+| `POST` | `/auth/password/forgot` | Solicita reset |
+| `POST` | `/auth/password/reset` | Confirma reset |
 
 ### `POST /auth/login`
 
@@ -116,7 +141,8 @@ El servidor devuelve `take + 1` para calcular `hasMore` y expone `meta.cursor`. 
 {
   "identifier": "user@example.com",
   "password": "secret",
-  "rememberMe": true
+  "device_id": "dev_01H...",
+  "remember_me": true
 }
 ```
 
@@ -125,463 +151,433 @@ Respuesta:
 ```json
 {
   "data": {
-    "user": {
-      "id": "uuid",
-      "email": "user@example.com",
-      "phone": null,
-      "full_name": "Ana Pérez",
-      "businessMemberships": []
-    },
-    "tokens": {
-      "accessToken": "eyJ...",
-      "refreshToken": "uuid.opaque"
-    }
+    "access_token": "eyJ...",
+    "expires_in": 900,
+    "refresh_token": "rt_...",
+    "user": { "id": "uuid", "full_name": "Ana", "primary_role": "owner" },
+    "scopes": ["business:read", "business:write"]
   }
 }
 ```
 
-- Intenta **InsForge Auth** primero (`InsforgeAuthService.signIn`).
-- Si InsForge falla, usa el fallback local (`users.password_hash` con Argon2id).
-- Setea cookie `refresh_token` (HttpOnly, 7 días).
-- El fallback debe registrarse como evento de seguridad; hoy solo se loguea.
-
 ### `POST /auth/refresh`
 
-Sin body. Lee `cookie.refresh_token` o `x-refresh-token`.
-
-```json
-{ "data": { "accessToken": "eyJ..." } }
-```
-
-- Rota el refresh token y vuelve a setear la cookie.
-- Si el token no existe ⇒ `401 UNAUTHORIZED`.
-
-### `POST /auth/logout`
-
-Requiere `Authorization: Bearer <access>`.
-
-- Revoca el refresh token (`revoked_at`).
-- Limpia la cookie.
-- Responde `{ "data": { "message": "Logged out successfully" } }`.
-
-### `POST /auth/otp/request`
-
-```json
-{
-  "phone": "user@example.com",
-  "purpose": "history_access"
-}
-```
-
-- `purpose`: `login`, `history_access`, `phone_change`.
-- `phone` acepta teléfono o email según configuración de InsForge.
-- Rate limit: **5 solicitudes por minuto** por identificador (consulta `otp_verifications`).
-- Respuesta: `{ "expiresIn": 300 }`.
-- InsForge entrega SMS/email; si falla, `generateLocalOtp` solo para desarrollo.
-
-### `POST /auth/otp/verify`
-
-```json
-{
-  "phone": "user@example.com",
-  "code": "1234",
-  "purpose": "history_access"
-}
-```
-
-- Código de **4 dígitos**.
-- Máximo **5 intentos** (`otp_verifications.max_attempts`).
-- Respuesta: `{ "accessToken": "...", "user": { ... } }`.
-
-### `GET /auth/me`
-
-Requiere access token. Devuelve el usuario y sus membresías activas.
-
-### Magic link — `Planned`
-
-`AuthService.requestMagicLink(email)` y `verifyMagicLink(token)` existen, pero **no hay rutas HTTP**. El magic link de órdenes (`Order.magic_link_token`) se consume vía `GET /public/tickets/:qrToken`.
+- Lee cookie o `x-refresh-token`.
+- Rota el token; el anterior queda inválido.
+- Reuso detectado ⇒ revoca la familia y devuelve `401 REFRESH_TOKEN_REUSED`.
 
 ---
 
-## 3. Businesses
+## 3. Tenancy
 
-Todas las rutas requieren `Authorization: Bearer`.
+| Método | Ruta | Descripción |
+|---|---|---|
+| `GET` | `/businesses` | Negocios del usuario |
+| `POST` | `/businesses` | Crear negocio |
+| `GET` | `/businesses/:id` | Detalle |
+| `PATCH` | `/businesses/:id` | Actualizar |
+| `GET` | `/businesses/:id/members` | Miembros |
+| `POST` | `/businesses/:id/members` | Invitar |
+| `PATCH` | `/businesses/:id/members/:memberId` | Rol/estado |
+| `DELETE` | `/businesses/:id/members/:memberId` | Remover |
+| `GET` | `/me/businesses` | Membresías |
+| `GET` | `/me/scopes` | Scopes efectivos |
 
-| Método | Ruta | Rol | Descripción |
-|--------|------|-----|-------------|
-| `GET` | `/businesses` | autenticado | Negocios del usuario |
-| `POST` | `/businesses` | autenticado | Crear negocio (el creador queda `OWNER`) |
-| `GET` | `/businesses/:businessId` | miembro | Detalle |
-| `PATCH` | `/businesses/:businessId` | `OWNER` | Configuración |
-| `GET` | `/businesses/:businessId/members` | `OWNER` | Miembros |
-| `POST` | `/businesses/:businessId/members` | `OWNER` | Invitar por email + rol |
-| `PATCH` | `/businesses/:businessId/members/:userId` | `OWNER` | Cambiar rol/estado |
-| `DELETE` | `/businesses/:businessId/members/:userId` | `OWNER` | Remover |
-
-**Crear negocio:**
-
-```json
-{
-  "name": "Bodega Central",
-  "slug": "bodega-central",
-  "currencyList": ["CUP", "USD"],
-  "defaultTtlMinutes": 120,
-  "guaranteeDays": 7
-}
-```
-
-**Invitar miembro:**
-
-```json
-{ "email": "agente@example.com", "role": "AGENT" }
-```
-
-> `BusinessScopeGuard` valida la membresía. Hoy también acepta `businessId` de body/query (deuda); la fuente correcta es el path.
+Roles canónicos: `owner`, `cashier`, `agent`, `courier`, `dispatcher`, `driver`, `platform`.
 
 ---
 
-## 4. Items
+## 4. Ledger y Contabilidad
 
-| Método | Ruta | Rol | Descripción |
-|--------|------|-----|-------------|
-| `GET` | `/businesses/:businessId/items` | miembro | Listar (`type`, `isActive`, `take`, `cursor`) |
-| `GET` | `/businesses/:businessId/items/:itemId` | miembro | Detalle |
-| `POST` | `/businesses/:businessId/items` | `OWNER` | Crear |
-| `PATCH` | `/businesses/:businessId/items/:itemId` | `OWNER` | Actualizar |
-| `DELETE` | `/businesses/:businessId/items/:itemId` | `OWNER` | Soft delete (`is_active=false`) |
-| `POST` | `/businesses/:businessId/items/:itemId/stock` | `OWNER` | Ajustar stock |
-| `GET` | `/businesses/:businessId/items/:itemId/referral` | `AGENT` | Link de referido |
+> Reglas completas: [`ACCOUNTING_MODEL.md`](ACCOUNTING_MODEL.md).
 
-**Crear ítem:**
+| Método | Ruta | Descripción |
+|---|---|---|
+| `GET` | `/ledger/accounts` | Cuentas del actor |
+| `GET` | `/ledger/accounts/:id` | Detalle + saldo |
+| `GET` | `/ledger/accounts/:id/entries` | Movimientos |
+| `GET` | `/ledger/accounts/:id/statements` | Estados de cuenta |
+| `POST` | `/ledger/transactions` | Transacción manual autorizada |
+| `GET` | `/ledger/transactions/:id` | Detalle |
+| `POST` | `/ledger/transactions/:id/reverse` | Reverso |
+| `POST` | `/payments` | Registrar pago externo |
+| `GET` | `/payments` | Listar pagos |
+| `GET` | `/payments/:id` | Detalle |
+| `POST` | `/payments/:id/confirm` | Confirmar |
+| `POST` | `/payments/:id/dispute` | Disputar |
+| `POST` | `/payments/:id/void` | Anular |
+| `POST` | `/discounts` | Crear descuento |
+| `POST` | `/discounts/:id/reverse` | Reversar |
+| `POST` | `/disputes` | Abrir disputa |
+| `POST` | `/disputes/:id/resolve` | Resolver |
+| `POST` | `/cash-closings` | Abrir corte |
+| `POST` | `/cash-closings/:id/close` | Cerrar corte |
+| `POST` | `/periods/:id/close` | Cerrar período |
+| `POST` | `/periods/:id/reopen` | Reabrir |
+| `GET` | `/reports/transparency` | Venta → comisión → liquidación |
+| `GET` | `/reports/aging` | Aging por moneda |
+| `GET` | `/reports/export` | CSV/PDF |
+
+### `POST /payments`
 
 ```json
 {
-  "type": "PHYSICAL_PRODUCT",
-  "name": "Café 500g",
-  "description": "Tueste medio",
-  "basePrice": 1250,
+  "payer_account_id": "uuid",
+  "payee_account_id": "uuid",
+  "amount_minor": 10000,
   "currency": "CUP",
-  "stockQuantity": 40,
-  "ttlMinutes": 120,
-  "visibility": "PUBLIC",
-  "details": {
-    "variants": [{ "sku": "CAF-500", "name": "500g", "stock": 40 }]
-  },
-  "marketingImages": ["https://cdn.example.com/cafe.webp"]
+  "method": "transfer",
+  "reference": "TRF-2026-000123",
+  "evidence_url": "https://storage/.../receipt.jpg",
+  "occurred_at": "2026-12-02T14:30:00Z"
 }
 ```
 
-> `basePrice` va en **unidades menores**. `stockQuantity: 0` significa **sin stock**, no ilimitado.
+Headers: `Idempotency-Key: <uuid>`.
 
-**Ajustar stock:**
-
-```json
-{ "change": -2, "reason": "sale", "referenceId": "order-uuid" }
-```
-
----
-
-## 5. Orders
-
-Todas las rutas: `/businesses/:businessId/orders`.
-
-| Método | Ruta | Rol | Descripción |
-|--------|------|-----|-------------|
-| `POST` | `/` | `AGENT`, `OWNER` | Crear orden (`RESERVED`) |
-| `GET` | `/` | miembro | Listar con `status`, `take`, `cursor` |
-| `GET` | `/:orderId` | miembro | Detalle |
-| `GET` | `/:orderId/events` | miembro | Timeline |
-| `POST` | `/:orderId/scan` | `CASHIER`, `COURIER` | Scan #1 |
-| `POST` | `/:orderId/deliver` | `COURIER` | Scan #2 |
-| `POST` | `/:orderId/pay` | `CASHIER` | Cobro en mostrador |
-| `POST` | `/:orderId/cancel` | `CASHIER`, `AGENT`, `OWNER` | Cancelar |
-| `POST` | `/:orderId/ticket/pdf` | miembro | Generar PDF |
-
-**Crear orden:**
+Respuesta `201`:
 
 ```json
 {
-  "items": [{ "itemId": "uuid", "quantity": 1, "variantSku": "CAF-500" }],
-  "deliveryType": "PICKUP",
-  "customerPhone": "+5355555555",
-  "customerName": "Ana Pérez",
-  "deliveryAddress": null,
-  "notes": "Entregar después de las 5pm",
-  "referralCode": "AG-7F3A"
+  "data": {
+    "id": "uuid",
+    "status": "recorded",
+    "amount_minor": 10000,
+    "currency": "CUP",
+    "requires_confirmation_by": "uuid"
+  }
 }
 ```
 
-Respuesta: orden con `status: "RESERVED"`, `qrToken`, `magicLinkToken`, `expiresAt`, precios congelados.
-
-**Scan #1:**
-
-```json
-{ "qrToken": "qr_abc123", "location": { "lat": 23.1136, "lng": -82.3666 } }
-```
-
-- `CASHIER` + `PICKUP`: `RESERVED → AT_COUNTER`.
-- `COURIER` + `DELIVERY`: `PAID → IN_TRANSIT`.
-- QR inválido o transición no permitida ⇒ `409 CONFLICT`.
-
-**Deliver (scan #2):**
+### `POST /payments/:id/confirm`
 
 ```json
 {
-  "qrToken": "qr_abc123",
-  "pin": "4821",
-  "collectedAmount": 1250,
-  "location": { "lat": 23.12, "lng": -82.38 }
+  "confirmed_at": "2026-12-02T15:00:00Z",
+  "note": "Recibido en cuenta"
 }
 ```
 
-- `IN_TRANSIT → COMPLETED`.
-- El `pin` se acepta en el DTO pero **la validación contra un PIN del cliente no está implementada**; hoy se valida el QR.
+Crea la transacción `payment` en el ledger y devuelve `status: "confirmed"`.
 
-**Pay:**
-
-```json
-{ "paymentMethod": "CASH", "amountReceived": 2000 }
-```
-
-**Cancel:**
-
-```json
-{ "reason": "Cliente no se presentó" }
-```
-
-**Transiciones válidas:** ver [`ARCHITECTURE.md`](ARCHITECTURE.md) §3.3. Un intento inválido devuelve `409`.
-
----
-
-## 6. Public Tickets
-
-### `GET /public/tickets/:qrToken`
-
-Sin autenticación. Devuelve la orden, ítems, estado y datos de tracking permitidos.
-
-- No expone PII sensible del negocio.
-- Si la orden expiró, devuelve el estado `EXPIRED` (no 404).
-
-> El parámetro se llama `qrToken` pero también acepta el `magic_link_token` en el flujo de la PWA.
-
----
-
-## 7. Wallets y Settlements
-
-Todas las rutas: `/businesses/:businessId/wallets`.
-
-| Método | Ruta | Rol | Descripción |
-|--------|------|-----|-------------|
-| `GET` | `/` | miembro | Mis wallets |
-| `GET` | `/:walletId` | miembro | Detalle |
-| `GET` | `/:walletId/transactions` | miembro | Extracto |
-| `POST` | `/settlements` | `AGENT`, `COURIER` | Solicitar retiro |
-| `GET` | `/settlements` | miembro | Listar |
-| `GET` | `/settlements/:settlementId` | miembro | Detalle |
-| `POST` | `/settlements/:settlementId/mark-paid` | `OWNER` | Paso 1 |
-| `POST` | `/settlements/:settlementId/confirm` | `AGENT`, `COURIER` | Paso 2 |
-| `POST` | `/settlements/:settlementId/dispute` | `AGENT`, `COURIER`, `OWNER` | Disputar |
-| `POST` | `/settlements/:settlementId/cancel` | `AGENT`, `COURIER` | Cancelar |
-
-**Solicitar settlement:**
+### `GET /reports/transparency?order_id=uuid`
 
 ```json
 {
-  "walletId": "uuid",
-  "amount": 5000,
-  "method": "TRANSFER",
-  "evidenceUrl": null
+  "data": {
+    "order_id": "uuid",
+    "currency": "CUP",
+    "public_price_minor": 100000,
+    "gestor_commission_minor": 10000,
+    "saas_fee_minor": 3000,
+    "provider_net_minor": 87000,
+    "payments": [],
+    "balance_minor": 87000
+  }
 }
 ```
 
-**Respuesta de wallet:**
-
-```json
-{
-  "id": "uuid",
-  "type": "COMMISSION",
-  "currency": "CUP",
-  "balance": 12000,
-  "heldBalance": 5000,
-  "availableBalance": 7000
-}
-```
-
-**Máquina de estados:**
-
-```
-REQUESTED ──mark-paid(OWNER)──▶ MARKED_PAID ──confirm(AGENT/COURIER)──▶ CONFIRMED
-     │                                │
-     │                                └──dispute──▶ DISPUTED
-     └──cancel──▶ CANCELLED
-```
-
-> `availableBalance = balance - held_balance`. Hoy `holdAmount` también resta de `balance`; ver deuda en `AGENTS.md` §11.
-
 ---
 
-## 8. Chat
-
-Todas las rutas: `/businesses/:businessId/chat`.
-
-| Método | Ruta | Rol | Descripción |
-|--------|------|-----|-------------|
-| `GET` | `/orders/:orderId` | miembro | Hilo de la orden |
-| `GET` | `/threads/:threadId` | participante | Hilo |
-| `GET` | `/threads/:threadId/messages` | participante | Mensajes |
-| `POST` | `/threads/:threadId/messages` | participante | Enviar |
-| `PATCH` | `/threads/:threadId/read` | participante | Marcar leído |
-| `POST` | `/broadcast` | `OWNER` | Broadcast |
-| `GET` | `/broadcast` | miembro | Broadcasts |
-
-**Enviar mensaje:**
-
-```json
-{ "content": "Voy en camino", "mediaUrl": null, "mediaType": null }
-```
-
-> `mediaUrl` debe venir de `POST /storage/upload-chat-image`.
-
----
-
-## 9. Storage
-
-Todas las rutas: `/businesses/:businessId/storage`. `multipart/form-data`, campo `file`.
-
-| Método | Ruta | Rol | Límite | Formatos |
-|--------|------|-----|--------|----------|
-| `POST` | `/upload-image` | `OWNER`, `AGENT` | 5 MB | JPEG, PNG, WebP, GIF → WebP |
-| `POST` | `/upload-document` | `OWNER`, `AGENT` | 10 MB | PDF, JPEG, PNG, WebP |
-| `POST` | `/upload-chat-image` | miembro | 5 MB | JPEG, PNG, WebP, GIF |
-
-Respuesta: `{ "data": { "url": "https://..." } }`.
-
-> El storage es RustFS (S3-compatible) o R2. Las URLs de documentos pueden firmarse con TTL de 1 h.
-
----
-
-## 10. Agent Landings y Citas
-
-### 10.1 Público (sin auth)
+## 5. Catálogo
 
 | Método | Ruta | Descripción |
-|--------|------|-------------|
-| `GET` | `/agent-landings/public/:slug` | Landing publicada |
-| `POST` | `/agent-landings/public/:slug/appointments` | Solicitar cita |
-| `GET` | `/agent-landings/public/appointments/:appointmentId` | Estado de cita |
+|---|---|---|
+| `GET` | `/businesses/:businessId/items` | Listar |
+| `POST` | `/businesses/:businessId/items` | Crear |
+| `GET` | `/businesses/:businessId/items/:id` | Detalle |
+| `PATCH` | `/businesses/:businessId/items/:id` | Actualizar |
+| `DELETE` | `/businesses/:businessId/items/:id` | Archivar |
+| `POST` | `/businesses/:businessId/items/:id/stock` | Ajustar stock |
+| `GET` | `/businesses/:businessId/items/:id/stock-events` | Historial |
+| `POST` | `/businesses/:businessId/items/:id/publish` | Publicar |
+| `POST` | `/businesses/:businessId/items/:id/unpublish` | Despublicar |
 
-**Solicitar cita:**
+Tipos: `physical_product`, `ticket_passage`, `restaurant_promo`.
 
-```json
-{
-  "customerName": "Ana Pérez",
-  "customerPhone": "+5355555555",
-  "customerEmail": "ana@example.com",
-  "customerNotes": "Prefiero por la mañana",
-  "type": "SERVICE",
-  "title": "Consulta",
-  "scheduledAt": "2026-12-01T14:00:00Z",
-  "durationMinutes": 60,
-  "details": {}
-}
-```
+Validaciones por tipo:
 
-### 10.2 Privado (auth)
-
-| Método | Ruta | Rol | Descripción |
-|--------|------|-----|-------------|
-| `POST` | `/agent-landings` | `AGENT`, `OWNER` | Crear landing |
-| `GET` | `/agent-landings/me` | autenticado | Mi landing |
-| `PATCH` | `/agent-landings/:landingId` | dueño | Actualizar |
-| `DELETE` | `/agent-landings/:landingId` | dueño | Desactivar |
-| `POST` | `/agent-landings/:landingId/promote` | dueño | Promocionar ítem |
-| `DELETE` | `/agent-landings/:landingId/promote/:promotedItemId` | dueño | Quitar ítem |
-| `GET` | `/agent-landings/appointments` | `AGENT`, `OWNER` | Listar citas |
-| `GET` | `/agent-landings/appointments/:appointmentId` | `AGENT`, `OWNER` | Detalle |
-| `POST` | `/agent-landings/appointments/:appointmentId/confirm` | `AGENT`, `OWNER` | Confirmar |
-| `POST` | `/agent-landings/appointments/:appointmentId/cancel` | `AGENT`, `OWNER` | Cancelar |
-| `POST` | `/agent-landings/appointments/:appointmentId/complete` | `AGENT`, `OWNER` | Completar |
-
-> Las rutas `public/*` están declaradas antes de `:landingId` en el controlador para evitar colisiones. No muevas el orden sin tests.
+- `physical_product`: variantes, stock, SKU.
+- `ticket_passage`: cupos, formulario, salida.
+- `restaurant_promo`: beneficio, cupo diario, comisión.
 
 ---
 
-## 11. Health
+## 6. Órdenes
 
 | Método | Ruta | Descripción |
-|--------|------|-------------|
-| `GET` | `/health` | Estado general |
-| `GET` | `/health/ready` | Readiness (DB) |
-| `GET` | `/health/live` | Liveness |
+|---|---|---|
+| `GET` | `/businesses/:businessId/orders` | Listar |
+| `POST` | `/businesses/:businessId/orders` | Crear |
+| `GET` | `/orders/:id` | Detalle |
+| `POST` | `/orders/:id/scan` | Scan QR |
+| `POST` | `/orders/:id/verify-pin` | Verificar PIN de recogida o cierre |
+| `POST` | `/orders/:id/pay` | Registrar pago externo |
+| `POST` | `/orders/:id/cancel` | Cancelar |
+| `POST` | `/orders/:id/expire` | Expirar (system) |
+| `GET` | `/orders/:id/events` | Audit trail |
+| `GET` | `/public/tickets/:token` | Ticket público |
+| `GET` | `/public/tickets/:token/pdf` | PDF |
 
-Respuesta típica de `@nestjs/terminus`:
+### `POST /orders/:id/verify-pin`
+
+```json
+{ "pin_type": "pickup", "pin": "482913" }
+```
+
+- `pickup`: proveedor → mensajero.
+- `closing`: mensajero → cliente.
+- El PIN se compara contra el hash; nunca se devuelve.
+- 5 intentos fallidos bloquean la orden y emiten `security_event`.
+
+### `POST /businesses/:businessId/orders`
 
 ```json
 {
-  "status": "ok",
-  "info": { "database": { "status": "up" } },
-  "error": {},
-  "details": { "database": { "status": "up" } }
+  "item_id": "uuid",
+  "quantity": 1,
+  "delivery_type": "pickup",
+  "customer": { "full_name": "Ana", "phone": "+5355..." },
+  "payment_method": "cash",
+  "notes": "Sin cebolla"
 }
 ```
 
+Respuesta `201`:
+
+```json
+{
+  "data": {
+    "id": "uuid",
+    "status": "reserved",
+    "public_price_minor": 100000,
+    "currency": "CUP",
+    "expires_at": "2026-12-02T16:00:00Z",
+    "pickup_pin": "482913",
+    "closing_pin": "917204",
+    "qr_token": "signed-token",
+    "ticket_url": "https://app.nexored.app/t/signed-token"
+  }
+}
+```
+
+> Los PIN se devuelven **una sola vez** en la creación, al rol autorizado. El servidor solo conserva el hash y nunca los expone en consultas posteriores.
+
+### `POST /orders/:id/scan`
+
+```json
+{
+  "scan_type": "pickup",
+  "qr_token": "signed-token",
+  "location": { "lat": 23.1136, "lng": -82.3666 }
+}
+```
+
+Transiciones: `reserved → at_counter` (pickup) o `paid → in_transit` (delivery). Scan inválido ⇒ `409`.
+
 ---
 
-## 12. Transporte — `Planned`
-
-> **No implementado.** Solo existe el esquema Prisma (`trips`, `bookings`, `parcels`, etc.). Los endpoints siguientes son el contrato objetivo y **no deben asumirse disponibles**.
-
-### 12.1 Operador
+## 7. Landings de Gestor
 
 | Método | Ruta | Descripción |
-|--------|------|-------------|
-| `POST` | `/trips` | Publicar viaje |
-| `GET` | `/trips` | Viajes del operador |
-| `PATCH` | `/trips/:tripId/status` | Cambiar estado |
-| `POST` | `/trips/:tripId/stops` | Agregar paradas |
-| `GET` | `/trips/:tripId/manifest` | Manifiesto |
-| `POST` | `/trips/:tripId/events` | Incidencia |
-| `POST` | `/trips/:tripId/transfer` | Transbordo |
+|---|---|---|
+| `GET` | `/public/landings/:slug` | Landing pública |
+| `GET` | `/public/landings/:slug/items/:itemSlug` | Oferta |
+| `POST` | `/public/landings/:slug/appointments` | Reservar cita |
+| `GET` | `/public/appointments/:id` | Estado de cita |
+| `GET` | `/agent-landings/me` | Mis landings |
+| `POST` | `/agent-landings` | Crear |
+| `PATCH` | `/agent-landings/:id` | Editar |
+| `DELETE` | `/agent-landings/:id` | Archivar |
+| `POST` | `/agent-landings/:id/promote` | Promover ítem |
+| `DELETE` | `/agent-landings/:id/promote/:itemId` | Quitar ítem |
+| `GET` | `/agent-landings/appointments` | Citas |
+| `POST` | `/agent-landings/appointments/:id/confirm` | Confirmar |
+| `POST` | `/agent-landings/appointments/:id/cancel` | Cancelar |
+| `POST` | `/agent-landings/appointments/:id/complete` | Completar |
 
-### 12.2 Agentes
+**Regla:** la landing oculta identidad, teléfono y ubicación real del proveedor.
+
+---
+
+## 8. Transporte
 
 | Método | Ruta | Descripción |
-|--------|------|-------------|
-| `GET` | `/trips/available` | Viajes vendibles |
+|---|---|---|
+| `GET` | `/vehicles` | Flota del chofer |
+| `POST` | `/vehicles` | Crear |
+| `PATCH` | `/vehicles/:id` | Editar |
+| `DELETE` | `/vehicles/:id` | Archivar |
+| `GET` | `/trips` | Viajes |
+| `POST` | `/trips` | Crear |
+| `GET` | `/trips/:id` | Detalle |
+| `PATCH` | `/trips/:id` | Editar |
+| `POST` | `/trips/:id/publish` | Publicar |
+| `POST` | `/trips/:id/start-boarding` | Iniciar abordaje |
+| `POST` | `/trips/:id/depart` | Salir |
+| `POST` | `/trips/:id/arrive` | Llegar a terminal |
+| `POST` | `/trips/:id/finish` | Finalizar |
+| `POST` | `/trips/:id/cancel` | Cancelar |
+| `POST` | `/trips/:id/breakdown` | Reportar rotura |
+| `POST` | `/trips/:id/transfer` | Transbordo |
+| `GET` | `/trips/:id/stops` | Paradas |
+| `POST` | `/trips/:id/stops` | Agregar parada |
+| `GET` | `/trips/:id/capacity` | Cupos |
+| `GET` | `/trips/:id/manifest` | Manifiesto |
+| `GET` | `/trips/:id/events` | Incidencias |
+
+Estados: `scheduled → boarding → in_transit → terminal_stop → finished`; laterales `delayed`, `breakdown`, `transferred`, `cancelled`.
+
+---
+
+## 9. Bookings
+
+| Método | Ruta | Descripción |
+|---|---|---|
+| `GET` | `/trips/:tripId/bookings` | Listar |
 | `POST` | `/trips/:tripId/bookings` | Vender cupo |
-| `POST` | `/bookings/:bookingId/board` | Abordar |
-| `POST` | `/bookings/:bookingId/alight` | Descender |
-| `GET` | `/bookings/:bookingId` | Detalle |
-| `POST` | `/parcels` | Registrar encomienda |
-| `GET` | `/commissions` | Comisiones propias |
+| `GET` | `/bookings/:id` | Detalle |
+| `POST` | `/bookings/:id/board` | Abordar |
+| `POST` | `/bookings/:id/alight` | Bajar |
+| `POST` | `/bookings/:id/no-show` | No show |
+| `POST` | `/bookings/:id/cancel` | Cancelar |
+| `POST` | `/bookings/:id/transfer` | Transferir |
+| `GET` | `/bookings/:id/ticket` | Boleto PDF |
 
-### 12.3 Pasajero
-
-| Método | Ruta | Descripción |
-|--------|------|-------------|
-| `GET` | `/public/trips/:tripId` | Info pública |
-| `GET` | `/public/bookings/:ticketCode` | Boleto |
-| `POST` | `/public/bookings/:ticketCode/ack` | Confirmar alerta |
-
-**Regla de privacidad:** solo el chofer, el vendedor y sus subordinados ven datos completos del pasajero. El resto ve `OCCUPIED` + parada origen/destino. La función `get_subordinate_agents()` **no está migrada**.
-
----
-
-## 13. Sync Offline — `Planned`
-
-### `POST /api/v1/sync/batch`
+### `POST /trips/:tripId/bookings`
 
 ```json
 {
-  "deviceId": "uuid",
+  "passenger": { "full_name": "Luis", "phone": "+5355...", "id_number": "..." },
+  "origin_stop_id": "uuid",
+  "destination_stop_id": "uuid",
+  "amount_collected_minor": 50000,
+  "currency": "CUP",
+  "payment_method": "cash",
+  "sold_by_user_id": "uuid"
+}
+```
+
+**Regla:** `sold_by_user_id` se valida contra el token y la red de agentes; nunca se confía ciegamente.
+
+---
+
+## 10. Encomiendas
+
+| Método | Ruta | Descripción |
+|---|---|---|
+| `GET` | `/parcels` | Listar |
+| `POST` | `/parcels` | Registrar |
+| `GET` | `/parcels/:id` | Detalle |
+| `GET` | `/parcels/track/:code` | Tracking público |
+| `POST` | `/parcels/:id/pickup` | Recoger |
+| `POST` | `/parcels/:id/deliver` | Entregar |
+| `POST` | `/parcels/:id/cancel` | Cancelar |
+| `POST` | `/parcels/:id/pay` | Registrar pago externo |
+
+Estados: `registered → in_transit → arrived → delivered`; laterales `cancelled`, `lost`, `returned`.
+
+---
+
+## 11. Agentes y Comisiones
+
+| Método | Ruta | Descripción |
+|---|---|---|
+| `POST` | `/agents/links` | Crear vínculo |
+| `GET` | `/agents/links` | Listar |
+| `GET` | `/agents/links/me` | Mi vínculo |
+| `PATCH` | `/agents/links/:id` | Editar |
+| `DELETE` | `/agents/links/:id` | Revocar |
+| `POST` | `/trips/:tripId/agents` | Asignar agente |
+| `GET` | `/trips/:tripId/agents` | Agentes del viaje |
+| `PATCH` | `/trips/:tripId/agents/:id` | Permisos |
+| `DELETE` | `/trips/:tripId/agents/:id` | Remover |
+| `GET` | `/agents/me/trips` | Mis viajes |
+| `GET` | `/agents/trips/:tripId/subordinates/:userId` | Subordinados |
+| `GET` | `/commissions` | Comisiones |
+| `GET` | `/commissions/summary` | Resumen |
+| `POST` | `/trips/:tripId/settle` | Liquidar cascada |
+| `GET` | `/commissions/ledger` | Detalle por beneficiario |
+
+**Regla:** una fila por beneficiario y nivel; `Σ net_retained = comisión total`; asiento en ledger.
+
+---
+
+## 12. Mensajería y Realtime
+
+| Método | Ruta | Descripción |
+|---|---|---|
+| `GET` | `/businesses/:businessId/chat/threads` | Hilos |
+| `POST` | `/businesses/:businessId/chat/threads` | Crear |
+| `GET` | `/chat/threads/:id/messages` | Mensajes |
+| `POST` | `/chat/threads/:id/messages` | Enviar |
+| `GET` | `/trips/:tripId/messages` | Mensajes del viaje |
+| `POST` | `/trips/:tripId/messages` | Enviar |
+| `POST` | `/trips/:tripId/messages/:id/ack` | ACK |
+| `GET` | `/terminal-alerts` | Alertas |
+| `POST` | `/terminal-alerts/:id/ack` | Confirmar |
+
+WebSocket: `wss://api.nexored.app/ws?token=<access_token>`.
+
+Rooms: `business:{id}`, `business:{id}:{role}`, `user:{id}`, `order:{id}`, `trip:{id}`, `thread:{id}`.
+
+Eventos: ver [`ARCHITECTURE.md`](ARCHITECTURE.md) §10.
+
+---
+
+## 13. Notificaciones
+
+| Método | Ruta | Descripción |
+|---|---|---|
+| `GET` | `/notifications` | Listar |
+| `POST` | `/notifications/:id/read` | Marcar leída |
+| `POST` | `/notifications/read-all` | Marcar todas |
+| `GET` | `/notifications/preferences` | Preferencias |
+| `PATCH` | `/notifications/preferences` | Actualizar |
+| `POST` | `/notifications/devices` | Registrar push token |
+| `DELETE` | `/notifications/devices/:id` | Eliminar |
+
+Canales: `push`, `sms`, `whatsapp`, `email`, `in_app`.
+
+---
+
+## 14. GPS y Tracking
+
+| Método | Ruta | Descripción |
+|---|---|---|
+| `POST` | `/gps/pings` | Enviar ping |
+| `POST` | `/gps/pings/batch` | Batch offline |
+| `GET` | `/gps/trips/:tripId/live` | Posición actual |
+| `GET` | `/gps/trips/:tripId/history` | Historial |
+| `GET` | `/gps/nearby` | Unidades cercanas |
+| `GET` | `/track/:token` | Tracking público |
+
+**Regla:** el ping se acepta con timestamp del servidor; el del cliente solo se guarda como referencia.
+
+---
+
+## 15. Sync Offline
+
+| Método | Ruta | Descripción |
+|---|---|---|
+| `POST` | `/sync/batch` | Enviar lote |
+| `GET` | `/sync/changes` | Cambios desde cursor |
+| `GET` | `/sync/status` | Estado de sync |
+| `GET` | `/offline-pack` | Paquete offline |
+
+### `POST /sync/batch`
+
+```json
+{
+  "device_id": "dev_01H...",
   "events": [
     {
-      "clientSyncId": "uuid",
-      "entityType": "booking",
-      "entityId": "uuid",
-      "operation": "board",
-      "deviceTimestamp": "2026-11-29T12:00:00Z",
-      "payload": { "ticketCode": "ABC123", "lat": 23.1, "lng": -82.3 }
+      "client_sync_id": "uuid",
+      "entity_type": "booking",
+      "entity_id": "uuid",
+      "operation": "create",
+      "payload": {},
+      "device_timestamp": "2026-12-02T14:00:00Z"
     }
   ]
 }
@@ -593,94 +589,126 @@ Respuesta:
 {
   "data": {
     "accepted": ["uuid"],
-    "rejected": [{ "clientSyncId": "uuid", "reason": "CONFLICT" }],
-    "serverCursor": "2026-11-29T12:00:05Z"
+    "duplicates": ["uuid"],
+    "rejected": [
+      { "client_sync_id": "uuid", "code": "FORBIDDEN_SCOPE", "message": "..." }
+    ],
+    "server_cursor": "opaque"
   }
 }
 ```
 
-- Dedup por `client_sync_id` (unique en `bookings`, `parcels`, `trip_messages`).
-- Autoridad del servidor en finanzas.
-- **No implementado.**
+**Reglas:** dedup por `client_sync_id`; tenancy derivada del token; finanzas solo como intención.
 
 ---
 
-## 14. Socket.io
+## 16. Reviews
 
-### 14.1 Conexión
+| Método | Ruta | Descripción |
+|---|---|---|
+| `POST` | `/reviews` | Crear rating |
+| `GET` | `/reviews/me` | Mis ratings |
+| `GET` | `/reviews/target/:type/:id` | Ratings de un objetivo |
+| `GET` | `/reviews/summary/:type/:id` | Resumen |
 
-```js
-const socket = io('http://localhost:3010/business/:businessId', {
-  auth: { token: accessToken },
-  transports: ['websocket', 'polling'],
-});
-```
-
-### 14.2 Estado real
-
-- Namespace declarado: `namespace: '/business/:businessId'`. Socket.io lo trata como **literal**, no como parámetro. El gateway extrae `businessId` con `client.nsp.name.replace('/business/', '')`, que devuelve `":businessId"`, por lo que la validación de membresía falla salvo que exista un negocio con ese ID literal.
-- **Fix requerido:** namespace dinámico validado o rooms por negocio con conexión al namespace raíz.
-- CORS: `origin: '*'` en `ChatGateway` y `RealtimeGateway`. Producción requiere allowlist.
-- Autenticación: JWT en `handshake.auth.token` o `Authorization: Bearer`.
-- Se une a: `business:{businessId}`, `business:{businessId}:{role}`, `user:{userId}`.
-- **No** se une a `order:{orderId}` ni `thread:{threadId}` automáticamente; los emisores usan esas rooms pero el cliente no las join. Deuda.
-
-### 14.3 Eventos servidor → cliente
-
-| Evento | Payload |
-|--------|---------|
-| `order:created` | `{ orderId, itemRef, customerPhone, expiresAt }` |
-| `order:status_changed` | `{ orderId, fromStatus, toStatus, actorId, actorRole }` |
-| `order:scan` | `{ orderId, scanType, actorId, location? }` |
-| `order:scan_acked` | `{ orderId, scanType, ackBy }` |
-| `wallet:updated` | `{ walletId, currency, balance, heldBalance, delta, reason }` |
-| `chat:message` | `{ threadId, messageId, senderId, senderRole, content }` |
-| `notification:new` | `{ userId, type, title, body, deepLink }` |
-| `settlement:status` | `{ settlementId, status, amount, currency }` |
-| `broadcast:new` | `{ broadcastId, title, content, sentAt }` |
-
-### 14.4 Eventos cliente → servidor
-
-| Evento | Payload |
-|--------|---------|
-| `chat:send` | `{ threadId, content, mediaUrl? }` |
-| `order:ack_scan` | `{ orderId, scanType, qrToken }` |
-| `presence:heartbeat` | `{}` |
-
-> No hay rate limit por conexión ni validación de payload con Zod en el gateway. Es deuda.
+Solo califica quien abordó. Ventana 48 h. Unique por `(trip, reviewer, target_type, target_id)`.
 
 ---
 
-## 15. Límites y Cuotas
+## 17. Storage y PDF
 
-| Recurso | Límite | Estado |
-|---------|--------|--------|
-| Upload imagen | 5 MB | ✅ |
-| Upload documento | 10 MB | ✅ |
-| OTP solicitudes | 5/min por identificador | ✅ |
-| OTP intentos | 5 por código | ✅ |
-| Access token | 15 min | ✅ |
-| Refresh token | 7 días | ✅ |
-| Rate limit HTTP global | `@nestjs/throttler` | 🟡 Configurado, revisar umbrales |
-| Rate limit WebSocket | — | 🔲 No implementado |
-| Paginación máxima | `take` sin tope explícito | 🟡 Deuda |
+| Método | Ruta | Descripción |
+|---|---|---|
+| `POST` | `/storage/uploads` | URL firmada de subida |
+| `GET` | `/storage/files/:id` | URL firmada de descarga |
+| `DELETE` | `/storage/files/:id` | Eliminar |
+| `GET` | `/pdf/tickets/:bookingId` | Boleto |
+| `GET` | `/pdf/orders/:orderId` | Orden |
+| `GET` | `/pdf/statements/:statementId` | Estado de cuenta |
 
----
-
-## 16. Endpoints que **no** existen
-
-| Endpoint | Estado |
-|----------|--------|
-| `POST /auth/magic-link` | 🔲 Servicio existe, ruta no |
-| `GET /auth/magic-link/verify` | 🔲 |
-| `POST /sync/batch` | 🔲 Diseño |
-| `/trips/*`, `/bookings/*`, `/parcels/*`, `/commissions/*` | 🔲 Solo esquema |
-| `POST /payments` | ❌ No planificado; el pago va en `orders` |
-| `GET /notifications` | ❌ No existe; se usa Socket.io |
-| `POST /orders/:id/refund` | ❌ No existe; se usa cancelación |
+Validaciones: MIME, tamaño, extensión, antivirus, WebP para imágenes.
 
 ---
 
-**Última actualización**: 2026-11-29
-**Versión**: 2.0.0
+## 18. Reportes y Admin
+
+| Método | Ruta | Descripción |
+|---|---|---|
+| `GET` | `/reports/dashboard` | KPIs |
+| `GET` | `/reports/sales` | Ventas |
+| `GET` | `/reports/commissions` | Comisiones |
+| `GET` | `/reports/occupancy` | Ocupación |
+| `GET` | `/reports/cash` | Caja |
+| `GET` | `/reports/export` | CSV/PDF |
+| `GET` | `/admin/disputes` | Disputas |
+| `POST` | `/admin/disputes/:id/resolve` | Resolver |
+| `GET` | `/admin/flags` | Feature flags |
+| `PATCH` | `/admin/flags/:key` | Cambiar flag |
+| `GET` | `/admin/audit` | Auditoría |
+| `GET` | `/admin/health` | Salud operativa |
+
+**Regla:** admin requiere rol `platform` + MFA.
+
+---
+
+## 19. Feature Flags
+
+| Método | Ruta | Descripción |
+|---|---|---|
+| `GET` | `/flags` | Flags efectivos |
+| `GET` | `/flags/:key` | Detalle |
+| `PATCH` | `/admin/flags/:key` | Actualizar |
+
+---
+
+## 20. Plataforma
+
+| Método | Ruta | Descripción |
+|---|---|---|
+| `GET` | `/health/live` | Liveness |
+| `GET` | `/health/ready` | Readiness (DB, Redis, storage) |
+| `GET` | `/health/startup` | Startup |
+| `GET` | `/version` | Versión y commit |
+| `GET` | `/metrics` | Métricas en formato Prometheus (interno, scrapeado por vmagent) |
+
+`/metrics` no se expone públicamente; solo a la red de observabilidad.
+
+---
+
+## 21. Matriz de Errores de Dominio
+
+| `code` | HTTP | Significado |
+|---|---|---|
+| `AUTH_INVALID_CREDENTIALS` | 401 | Login fallido |
+| `AUTH_TOKEN_EXPIRED` | 401 | Access token expirado |
+| `REFRESH_TOKEN_REUSED` | 401 | Reuso detectado |
+| `TENANT_FORBIDDEN` | 403 | Sin membresía |
+| `SCOPE_FORBIDDEN` | 403 | Scope insuficiente |
+| `RESOURCE_NOT_FOUND` | 404 | No existe o cross-tenant |
+| `ORDER_INVALID_TRANSITION` | 409 | State machine |
+| `ORDER_QR_INVALID` | 409 | QR inválido/expirado |
+| `IDEMPOTENCY_KEY_REUSED` | 409 | Body distinto |
+| `LEDGER_UNBALANCED` | 422 | Débitos ≠ créditos |
+| `LEDGER_PERIOD_CLOSED` | 422 | Período cerrado |
+| `PAYMENT_EVIDENCE_REQUIRED` | 422 | Sin comprobante |
+| `PAYMENT_ALREADY_CONFIRMED` | 409 | Doble confirmación |
+| `CURRENCY_MISMATCH` | 422 | Monedas distintas |
+| `SYNC_DUPLICATE` | 200 | Duplicado aceptado como no-op |
+| `SYNC_FORBIDDEN_SCOPE` | 403 | Evento fuera de scope |
+| `RATE_LIMITED` | 429 | Límite |
+
+---
+
+## 22. Pendientes de Contrato
+
+- `openapi.yaml` v1 completo (Etapa 0).
+- Webhooks salientes para integraciones B2B (Etapa 6).
+- USSD gateway (fase posterior).
+- Endpoints de copilot (P3).
+- Contratos de exportación contable (Etapa 6).
+
+---
+
+**Última actualización**: 2026-12-02
+**Versión**: 3.0.0
 **Owner**: Principal Engineer — NEXORED

@@ -1,9 +1,9 @@
-# ADR-0002 — Dominio de transporte con scope `driver_id`
+# ADR 0002 — Dominio de transporte con scope `driver_id`
 
-- **Estado:** Aceptado
-- **Fecha:** 2026-11-29
+- **Estado:** Aceptado (revisado para backend Go)
+- **Fecha:** 2026-11-29 · **Revisión:** 2026-12-02
 - **Decisores:** Principal Engineer, Backend Lead
-- **Fase:** 2
+- **Etapa:** 4
 
 ---
 
@@ -18,8 +18,9 @@ NEXORED nace como SaaS multi-tenant por `business_id`. El transporte en ómnibus
    - Directo: `trips.driver_id = currentUser.id`.
    - Agente: `agent_network_links` (relación permanente) o `trip_agent_permissions` (override por viaje).
 3. La jerarquía de agentes es **por viaje**, no global.
-4. Las comisiones de transporte viven en `commission_ledger`, separadas de `wallet_transactions`.
+4. Las comisiones de transporte viven en `commission_ledger` y se reflejan en `ledger_transactions` tipo `commission`, con una cuenta por beneficiario y moneda.
 5. El transporte **no** se modela como `ItemType`; es un dominio propio.
+6. RLS con `SET LOCAL app.current_driver_id` dentro de la transacción.
 
 ## Consecuencias
 
@@ -27,23 +28,25 @@ NEXORED nace como SaaS multi-tenant por `business_id`. El transporte en ómnibus
 
 - Aislamiento claro entre SaaS y transporte.
 - Un agente puede vender para varios choferes sin pertenecer a múltiples negocios.
-- Ledger de comisiones independiente y auditable.
+- Comisiones auditables con una fila por beneficiario y nivel.
 
 ### Negativas / riesgos
 
 - Dos modelos de autorización que mantener.
-- `get_subordinate_agents()` debe migrarse para privacidad jerárquica.
-- No hay módulo REST todavía; el esquema existe sin aplicación.
+- `get_subordinate_agents()` debe implementarse en PostgreSQL antes de la privacidad jerárquica.
+- El vertical de transporte es el más grande del roadmap (Etapa 4).
 
 ## Reglas derivadas
 
 - Toda query de transporte filtra por `driver_id` o por la relación agente↔chofer.
 - No agregues `business_id` a tablas de transporte.
-- No mezcles `commission_ledger` con `wallet_transactions`.
+- No mezcles cuentas de negocio con cuentas de agente/chofer.
 - Un agente sin `agent_network_links` ni `trip_agent_permissions` no puede vender.
+- El servidor deriva `driver_id` y `sold_by_user_id` del token, nunca del payload.
 
 ## Referencias
 
-- `apps/backend/prisma/schema.prisma` (modelos `Trip`, `Booking`, `CommissionLedger`)
 - `docs/ARCHITECTURE.md` §7
 - `docs/COMMISSION_MODEL.md`
+- `docs/DATABASE.md` §6
+- `docs/adr/0006-informational-ledger.md`

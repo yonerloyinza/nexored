@@ -1,6 +1,6 @@
 # NEXORED — Guía de Contribución
 
-> Flujo de trabajo, estándares y checklist de PR.
+> Flujo de trabajo, estándares y checklist de PR para el backend Go y los clientes.
 
 ---
 
@@ -9,27 +9,30 @@
 1. Lee [`../AGENTS.md`](../AGENTS.md).
 2. Lee [`README.md`](README.md) y el documento del área que vas a tocar.
 3. Verifica el estado real del código; no confíes solo en la documentación.
-4. Si la tarea cambia un contrato (API, enum, tabla, evento), actualiza el doc en el mismo PR.
+4. Si la tarea cambia un contrato (API, enum, tabla, evento), actualiza el doc y `openapi.yaml` en el mismo PR.
 
 ---
 
 ## 2. Requisitos
 
 | Herramienta | Versión |
-|-------------|---------|
+|---|---|
+| Go | ≥ 1.23 |
+| golangci-lint | ≥ 1.61 |
+| Docker | 24+ |
 | Node.js | ≥ 20 |
 | pnpm | 9 |
-| Docker | 24+ |
 | Flutter | 3.19+ (solo mobile) |
+| k6 | Solo pruebas de carga |
 
 ---
 
 ## 3. Ramas
 
 | Tipo | Patrón | Ejemplo |
-|------|--------|---------|
+|---|---|---|
 | Feature | `feat/{scope}-{desc}` | `feat/orders-dual-qr` |
-| Fix | `fix/{scope}-{issue}` | `fix/wallet-hold-amount` |
+| Fix | `fix/{scope}-{issue}` | `fix/ledger-double-entry` |
 | Docs | `docs/{scope}-{desc}` | `docs/api-refresh` |
 | Chore | `chore/{scope}-{desc}` | `chore/ci-postgis` |
 
@@ -52,7 +55,7 @@ Conventional Commits:
 ```
 
 | Tipo | Uso |
-|------|-----|
+|---|---|
 | `feat` | Nueva funcionalidad |
 | `fix` | Corrección |
 | `docs` | Documentación |
@@ -67,9 +70,9 @@ Ejemplos:
 
 ```
 feat(orders): add dual-qr delivery flow
-fix(wallet): prevent double hold on settlement
+fix(ledger): prevent double hold on payment confirmation
 docs(api): correct refresh token header
-test(wallet): cover dual-confirm settlement
+test(commissions): cover three-level cascade
 ```
 
 **Reglas:**
@@ -87,9 +90,11 @@ test(wallet): cover dual-confirm settlement
 3. Implementar el mínimo para pasarlo.
 4. Ejecutar:
    ```bash
-   pnpm lint
-   pnpm typecheck
-   pnpm test
+   cd apps/backend
+   go build ./...
+   go test ./... -race -count=1
+   golangci-lint run
+   make openapi-lint
    ```
 5. Actualizar documentación.
 6. Abrir PR con la plantilla.
@@ -100,45 +105,55 @@ test(wallet): cover dual-confirm settlement
 
 ## 6. Estándares de Código
 
-### TypeScript
+### Go
 
-- `strict: true` es el objetivo; no agregues `any`.
-- DTOs con `class-validator` o Zod; no tipos inline nuevos.
-- Errores con `HttpException` y `code`.
-- `Logger` de NestJS; no `console.log`.
-- Guards en orden: `JwtAuthGuard`, `BusinessScopeGuard`, `RolesGuard`.
+- `context.Context` en todas las capas; timeouts explícitos.
+- Inyección por constructor; sin singletons globales mutables.
+- Errores tipados con `errors.Is/As` y `code` estable.
+- GORM para CRUD; **SQL explícito** para ledger, reportes, locks y operaciones atómicas.
+- Dinero en `int64` de unidad menor; nunca `float64`.
 - Toda query SaaS filtra por `business_id`; transporte por `driver_id`.
+- Sin `panic` fuera del arranque; sin `_ = err`.
+- Logs JSON con `trace_id`, sin PII.
 
-### Dart
+### TypeScript (PWA/Admin)
+
+- `strict: true`; no agregues `any`.
+- Tipos generados desde OpenAPI; no dupliques enums a mano.
+- Errores con `code`; sin `console.log` en producción.
+
+### Dart (Mobile)
 
 - Riverpod para estado.
 - Drift para persistencia.
 - `Result<T, E>` para errores de negocio.
-- `flutter_hooks` + `go_router`.
+- `go_router` para navegación.
 - Tokens en `flutter_secure_storage`.
 
-### SQL/Prisma
+### SQL
 
-- `snake_case` en tablas/columnas.
-- `Int` para dinero.
+- `snake_case` en tablas y columnas.
+- `bigint` para dinero.
+- `timestamptz` para fechas.
 - Índices en FKs y rutas de consulta.
-- Migraciones versionadas; nunca `db push` en producción.
-- No `UPDATE`/`DELETE` en tablas financieras.
+- Migraciones versionadas; nunca `AutoMigrate` en producción.
+- No `UPDATE`/`DELETE` en `ledger_entries` ni `order_events`.
 
 ---
 
 ## 7. Checklist de PR
 
-- [ ] El PR describe el cambio y su estado (`Implemented`/`Partial`/`Planned`).
+- [ ] El PR describe el cambio y su estado (`Implementado`/`Parcial`/`Planificado`).
 - [ ] Incluye test que falla antes y pasa después.
-- [ ] `pnpm lint`, `pnpm typecheck`, `pnpm test` verdes.
+- [ ] `go build ./...`, `go test ./... -race` y `golangci-lint run` verdes.
+- [ ] `make openapi-lint` verde y contrato actualizado.
 - [ ] Sin secretos ni `.env`.
-- [ ] Sin `console.log`.
-- [ ] Sin `any` nuevo.
-- [ ] Documentación actualizada (API, schema, enum, error).
-- [ ] `AGENTS.md` §0 actualizado si cambia el estado del proyecto.
-- [ ] Migración incluida si cambia el schema.
-- [ ] Espejo Dart actualizado si cambia un enum compartido.
+- [ ] Sin `fmt.Println` ni `log.Print` en código de producción.
+- [ ] Sin `float` para dinero.
+- [ ] Documentación actualizada (API, esquema, error).
+- [ ] `docs/PROJECT_STATE.md` actualizado si cambia el estado del proyecto.
+- [ ] Migración incluida si cambia el esquema, con rollback.
+- [ ] Tipos de PWA/Flutter regenerados si cambia un enum compartido.
 
 ---
 
@@ -146,12 +161,12 @@ test(wallet): cover dual-confirm settlement
 
 **El revisor verifica:**
 
-1. ¿Respeta el aislamiento de tenant?
-2. ¿Rompe la inmutabilidad financiera?
-3. ¿Usa `Int` para dinero?
-4. ¿Maneja errores con códigos?
-5. ¿Tiene tests?
-6. ¿Actualiza documentación?
+1. ¿Respeta el aislamiento de tenant (guard + RLS)?
+2. ¿Rompe la inmutabilidad del ledger?
+3. ¿Usa `float` o `int` de 32 bits para dinero?
+4. ¿Maneja errores con códigos estables?
+5. ¿Tiene tests, incluidos los de concurrencia?
+6. ¿Actualiza contrato y documentación?
 7. ¿Introduce `any`, `console.log` u `origin: '*'`?
 8. ¿El nombre de la rama y el commit siguen la convención?
 
@@ -162,14 +177,19 @@ test(wallet): cover dual-confirm settlement
 ## 9. Migraciones
 
 ```bash
-# Crear
-pnpm --filter @nexored/backend db:migrate
+cd apps/backend
 
-# Revisar SQL antes de commit
-cat apps/backend/prisma/migrations/<timestamp>/migration.sql
+# Crear una migración nueva
+make migrate-create NAME=add_ledger_tables
 
-# Aplicar en CI/producción
-pnpm --filter @nexored/backend db:migrate:deploy
+# Aplicar en local
+make migrate-up
+
+# Ver estado
+make migrate-status
+
+# Rollback de la última
+make migrate-down
 ```
 
 **Reglas:**
@@ -178,21 +198,23 @@ pnpm --filter @nexored/backend db:migrate:deploy
 - No edites una migración ya aplicada; crea una nueva.
 - Agrega índices en la misma migración que la columna.
 - Prueba el rollback en staging.
+- Nunca `AutoMigrate` de GORM en producción.
 
 ---
 
 ## 10. Documentación
 
 | Cambio | Documento |
-|--------|-----------|
-| Endpoint | `docs/API_SPEC.md` |
-| Tabla/columna | `docs/DATABASE.md` |
+|---|---|
+| Endpoint | `apps/backend/api/openapi.yaml` + `docs/API_SPEC.md` |
+| Tabla/columna | `docs/DATABASE.md` + migración |
 | Enum/estado | `docs/DATABASE.md` + `docs/ARCHITECTURE.md` |
+| Regla contable | `docs/ACCOUNTING_MODEL.md` |
 | Error nuevo | `docs/ERROR_CATALOG.md` |
 | Decisión arquitectónica | `docs/adr/` |
 | UI | `docs/UI_UX_DESIGN.md` |
 | Proceso | `docs/CONTRIBUTING.md` |
-| Estado del proyecto | `AGENTS.md` §0 |
+| Estado del proyecto | `docs/PROJECT_STATE.md` |
 
 ---
 
@@ -204,8 +226,8 @@ Incluye:
 2. Qué pasó.
 3. Pasos para reproducir.
 4. Ambiente (local/staging/producción).
-5. Logs relevantes (sin PII ni tokens).
-6. `businessId`/`orderId` si aplica.
+5. Logs relevantes (sin PII ni tokens) y `trace_id`.
+6. `business_id`/`order_id`/`trip_id` si aplica.
 
 ---
 
@@ -214,7 +236,7 @@ Incluye:
 - No abras issues públicos con vulnerabilidades.
 - Reporta a `security@nexored.app` (pendiente de configurar).
 - No incluyas PII en capturas ni logs.
-- Si encuentras un acceso cruzado, trátalo como P0.
+- Si encuentras un acceso cruzado o un descuadre de ledger, trátalo como P0.
 
 ---
 
@@ -223,11 +245,12 @@ Incluye:
 - [`../AGENTS.md`](../AGENTS.md)
 - [`README.md`](README.md)
 - [`ARCHITECTURE.md`](ARCHITECTURE.md)
+- [`ACCOUNTING_MODEL.md`](ACCOUNTING_MODEL.md)
 - [`TESTING.md`](TESTING.md)
 - [`ERROR_CATALOG.md`](ERROR_CATALOG.md)
 
 ---
 
-**Última actualización**: 2026-11-29
-**Versión**: 2.0.0
+**Última actualización**: 2026-12-02
+**Versión**: 3.0.0
 **Owner**: Principal Engineer — NEXORED

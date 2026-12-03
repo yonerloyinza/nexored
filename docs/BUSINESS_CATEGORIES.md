@@ -1,34 +1,36 @@
 # NEXORED — Categorías de Negocio y Estrategia Polimórfica
 
-> Qué tipos de ítem existen hoy, cuáles son propuestas y cómo extender el catálogo sin romper el esquema.
+> Qué tipos de ítem existen, cuáles son propuestas y cómo extender el catálogo sin romper el esquema.
 >
-> **Fuente de verdad:** `enum ItemType` en `apps/backend/prisma/schema.prisma`.
+> **Fuente de verdad:** `items.type` + validación de `items.details` en el backend Go (`internal/catalog`). El esquema definitivo vive en `apps/backend/migrations/`.
+>
+> **Estado:** diseño objetivo. El backend Go no está implementado; el catálogo se construye en la Etapa 3.
 
 ---
 
-## 1. Estado Real
+## 1. Estado del Catálogo
 
-### 1.1 Tipos implementados (3)
+### 1.1 Tipos definidos (3)
 
-| `ItemType` | Descripción | `details` esperado | Estado |
-|------------|-------------|--------------------|--------|
-| `PHYSICAL_PRODUCT` | Producto físico con stock y variantes | `variants[]`, `images[]` | ✅ Implementado |
-| `TICKET_PASSAGE` | Pasaje/cupo con formulario dinámico y PDF | `required_fields[]`, `ticket_template_url` | ✅ Implementado |
-| `RESTAURANT_PROMO` | Promoción con beneficio y comisión | `benefit_description`, `daily_cap`, `commission_type`, `commission_value` | ✅ Implementado |
+| `type` | Descripción | `details` esperado | Etapa |
+|---|---|---|---|
+| `physical_product` | Producto físico con stock y variantes | `variants[]`, `images[]`, `weight_grams` | 3 |
+| `ticket_passage` | Pasaje/cupo con formulario dinámico y PDF | `required_fields[]`, `ticket_template_url` | 3 |
+| `restaurant_promo` | Promoción con beneficio y comisión | `benefit_description`, `daily_cap`, `commission_type`, `commission_bps` | 3 |
 
-> “Implementado” significa que el enum existe y `ItemsService` acepta el tipo. **No** significa que exista una UI o validación específica por tipo. `details` es `Json` libre y no se valida contra un schema.
+**Regla:** `details` es `jsonb`, pero el backend valida con un esquema distinto por `type`. Un `details` inválido devuelve `422 ITEM_DETAILS_INVALID`. No se acepta JSON libre.
 
 ### 1.2 Transporte
 
-El dominio de transporte (viajes, cupos, encomiendas, comisiones) tiene **esquema Prisma** (`trips`, `bookings`, `parcels`, `commission_ledger`), pero **no es un `ItemType`** y **no tiene módulo REST**.
+El dominio de transporte (viajes, cupos, encomiendas, comisiones) es un **dominio propio con scope `driver_id`**, no un tipo de ítem.
 
-- No vendas “transporte implementado”: solo existe el esquema.
-- El transporte no se modela como ítem del catálogo SaaS; tiene su propio dominio con scope `driver_id`.
-- `TICKET_PASSAGE` sirve para vender un pasaje dentro de un negocio, no para operar un viaje.
+- No se vende “transporte implementado” hasta la Etapa 4.
+- El transporte no se modela como ítem del catálogo SaaS.
+- `ticket_passage` sirve para vender un pasaje dentro de un negocio, no para operar un viaje con cupos, abordaje y cascada.
 
 ### 1.3 Los otros 8 tipos son propuestas
 
-`MEDICAL_APPOINTMENT`, `EVENT_TICKET`, `PROPERTY_RENTAL`, `EDUCATION_COURSE`, `BEAUTY_SERVICE`, `VEHICLE_SERVICE`, `CONSTRUCTION_MATERIAL` y `AGRICULTURE_PRODUCE` **no existen en el enum**. Son candidatos, no funcionalidad.
+`medical_appointment`, `event_ticket`, `property_rental`, `education_course`, `beauty_service`, `vehicle_service`, `construction_material` y `agriculture_produce` **no existen**. Son candidatos, no funcionalidad.
 
 ---
 
@@ -37,7 +39,7 @@ El dominio de transporte (viajes, cupos, encomiendas, comisiones) tiene **esquem
 Cada categoría se evalúa en 5 dimensiones:
 
 | Dimensión | Pregunta |
-|-----------|----------|
+|---|---|
 | **D1 Stock** | ¿Inventario finito, capacidad, slots de tiempo o calendario? |
 | **D2 Captura** | ¿Qué datos del cliente se necesitan al reservar? |
 | **D3 Entregable** | ¿QR, PDF, servicio in-situ, envío o acceso digital? |
@@ -47,28 +49,26 @@ Cada categoría se evalúa en 5 dimensiones:
 **Regla:**
 
 | Diferencia | Decisión |
-|------------|----------|
-| ≥ 3 dimensiones | Nuevo `ItemType` + migración + validación + UI |
+|---|---|
+| ≥ 3 dimensiones | Nuevo `type` + migración + validación + UI |
 | 1–2 dimensiones | Reutilizar tipo existente con `details` extendido |
 | 0 dimensiones | Usar el tipo tal cual |
 
-**Restricción adicional:** si la categoría necesita agenda por profesional, ya existe `Appointment` (`SERVICE`, `TRIP`, `RESERVATION`, `CONSULTATION`). Evalúa si `Appointment` + `details` cubre el caso antes de crear un `ItemType`.
+**Restricción adicional:** si la categoría necesita agenda por profesional, evaluar `appointments` (`service`, `trip`, `reservation`, `consultation`) antes de crear un `type`.
 
 ---
 
-## 3. Tipos Implementados
+## 3. Tipos Definidos
 
-### 3.1 `PHYSICAL_PRODUCT`
+### 3.1 `physical_product`
 
 | Dimensión | Especificación |
-|-----------|----------------|
-| D1 Stock | Finito (`stock_quantity` − `reserved_quantity`) |
+|---|---|
+| D1 Stock | Finito (`stock_quantity` − reservado) o `unlimited_stock` |
 | D2 Captura | Teléfono del cliente; variante opcional |
 | D3 Entregable | QR + entrega física o pickup |
-| D4 Comisión | Fija o porcentaje congelado en la orden |
-| D5 Estado | `RESERVED → AT_COUNTER/PAID → COMPLETED` |
-
-`details` de ejemplo:
+| D4 Comisión | Fija (`commission_minor`) o porcentaje congelado en la orden |
+| D5 Estado | `reserved → at_counter/paid → completed` |
 
 ```json
 {
@@ -81,12 +81,12 @@ Cada categoría se evalúa en 5 dimensiones:
 }
 ```
 
-**Regla de stock:** `stock_quantity = 0` significa **sin stock**. No es “ilimitado”. Para productos digitales o servicios ilimitados se debe agregar un flag `unlimited_stock` (no existe hoy) antes de usarlos.
+**Regla de stock:** `stock_quantity = 0` significa **sin stock**. Para productos digitales o servicios ilimitados se usa `unlimited_stock = true`; nunca un número alto ficticio.
 
-### 3.2 `TICKET_PASSAGE`
+### 3.2 `ticket_passage`
 
 | Dimensión | Especificación |
-|-----------|----------------|
+|---|---|
 | D1 Stock | Capacidad finita (cupos) |
 | D2 Captura | Formulario dinámico (`passenger_data`) |
 | D3 Entregable | Boleto PDF + QR |
@@ -103,169 +103,160 @@ Cada categoría se evalúa en 5 dimensiones:
 }
 ```
 
-> Este tipo **no** crea un `Trip`, **no** asigna asiento y **no** dispara comisiones en cascada. Para eso se requiere el módulo de transporte (Fase 2).
+> Este tipo **no** crea un `trip`, **no** asigna asiento y **no** dispara cascada de comisiones. Para eso se requiere el dominio de transporte (Etapa 4).
 
-### 3.3 `RESTAURANT_PROMO`
+### 3.3 `restaurant_promo`
 
 | Dimensión | Especificación |
-|-----------|----------------|
+|---|---|
 | D1 Stock | Cupos diarios (`daily_cap`) |
 | D2 Captura | Ninguna; el cliente muestra el QR |
 | D3 Entregable | Servicio in-situ |
 | D4 Comisión | Porcentaje del consumo o fija |
-| D5 Estado | `RESERVED → AT_COUNTER → PAID → COMPLETED` |
+| D5 Estado | `reserved → at_counter → paid → completed` |
 
 ```json
 {
   "benefit_description": "2x1 en cócteles",
   "daily_cap": 20,
-  "commission_type": "PERCENTAGE",
-  "commission_value": 10,
-  "valid_days": ["MON", "TUE", "WED"]
+  "commission_type": "percentage",
+  "commission_bps": 1000,
+  "valid_days": ["mon", "tue", "wed"]
 }
 ```
 
-> `commission_type` debe ser `FIXED` o `PERCENTAGE` (enum `CommissionType`). No uses `"PERCENT"`.
+> `commission_type` es `fixed` o `percentage`. Los porcentajes se expresan en **basis points** (`1000 = 10 %`) para evitar floats.
 
 ---
 
 ## 4. Propuestas de Nuevos Tipos
 
-> **Ninguna de estas propuestas está implementada.** Agregar un `ItemType` requiere migración de enum, validación, UI y tests.
+> **Ninguna de estas propuestas está aprobada.** Agregar un `type` requiere ADR, migración, validación, UI y tests.
 
 | # | Tipo propuesto | D1 Stock | D2 Captura | D3 Entregable | D4 Comisión | D5 Estado | ¿Nuevo tipo? |
-|---|----------------|----------|------------|---------------|-------------|-----------|--------------|
-| 1 | `MEDICAL_APPOINTMENT` | Slots por profesional | Documento, motivo, seguro | Cita + recordatorio | Fija/% | 6 estados | **Sí**, salvo que `Appointment` alcance |
-| 2 | `EVENT_TICKET` | Asiento/zona | Documento, edad | QR + mapa | %/fija | 4 estados | **Sí** |
-| 3 | `PROPERTY_RENTAL` | Calendario | Documento, fechas, garantía | Contrato + acceso | %/fija | 5 estados | **Sí** |
-| 4 | `EDUCATION_COURSE` | Capacidad + sesiones | Datos + nivel | Certificado + material | %/fija | 5 estados | **Sí** |
-| 5 | `BEAUTY_SERVICE` | Slots | Preferencias | Cita | %/fija | 4 estados | **Probablemente no**: `Appointment` + `RESTAURANT_PROMO` |
-| 6 | `VEHICLE_SERVICE` | Unidad/VIN | Documento, licencia | Test drive/contrato | %/fija | 6 estados | **Sí** |
-| 7 | `CONSTRUCTION_MATERIAL` | Volumen | Proyecto, dirección | Entrega + factura | %/fija | 5 estados | **No**: `PHYSICAL_PRODUCT` + delivery |
-| 8 | `AGRICULTURE_PRODUCE` | Cosecha | Cantidad, dirección | Entrega + factura | %/fija | 4 estados | **No**: `PHYSICAL_PRODUCT` con `details` |
+|---|---|---|---|---|---|---|---|
+| 1 | `medical_appointment` | Slots por profesional | Documento, motivo, seguro | Cita + recordatorio | Fija/% | 6 estados | **Sí**, salvo que `appointments` alcance |
+| 2 | `event_ticket` | Asiento/zona | Documento, edad | QR + mapa | %/fija | 4 estados | **Sí** |
+| 3 | `property_rental` | Calendario | Documento, fechas, garantía | Contrato + acceso | %/fija | 5 estados | **Sí** |
+| 4 | `education_course` | Capacidad + sesiones | Datos + nivel | Certificado + material | %/fija | 5 estados | **Sí** |
+| 5 | `beauty_service` | Slots | Preferencias | Cita | %/fija | 4 estados | **Probablemente no**: `appointments` + `restaurant_promo` |
+| 6 | `vehicle_service` | Unidad/VIN | Documento, licencia | Test drive/contrato | %/fija | 6 estados | **Sí** |
+| 7 | `construction_material` | Volumen | Proyecto, dirección | Entrega + factura | %/fija | 5 estados | **No**: `physical_product` + delivery |
+| 8 | `agriculture_produce` | Cosecha | Cantidad, dirección | Entrega + factura | %/fija | 4 estados | **No**: `physical_product` con `details` |
 
 ### 4.1 Análisis de las que probablemente no necesitan tipo nuevo
 
-**Belleza / Spa (`BEAUTY_SERVICE`)**
+**Belleza / Spa (`beauty_service`)**
 
-`Appointment` ya modela `scheduled_at`, `duration_minutes`, `agent_id`, `details` y estados `PENDING → CONFIRMED → COMPLETED`. Un ítem `RESTAURANT_PROMO` con `details.service_duration_minutes` y `requires_appointment: true` puede representar el servicio. **No crees un tipo nuevo sin antes probar este camino.**
+`appointments` modela `scheduled_at`, `duration_minutes`, `details` y estados `pending → confirmed → completed`. Un `restaurant_promo` con `details.service_duration_minutes` y `requires_appointment: true` puede representar el servicio. **No crees un tipo nuevo sin antes probar este camino.**
 
-**Construcción (`CONSTRUCTION_MATERIAL`)**
+**Construcción (`construction_material`)**
 
-`PHYSICAL_PRODUCT` cubre stock por volumen si `details.unit` es `m3`, `kg` o `unit`. La entrega programada se resuelve con `delivery_type = DELIVERY` y `delivery_address`. La cotización por etapas **no** está soportada y sería el único motivo para un tipo nuevo.
+`physical_product` cubre stock por volumen si `details.unit` es `m3`, `kg` o `unit`. La entrega programada se resuelve con `delivery_type = delivery` y dirección. La cotización por etapas **no** está soportada y sería el único motivo para un tipo nuevo.
 
-**Agricultura (`AGRICULTURE_PRODUCE`)**
+**Agricultura (`agriculture_produce`)**
 
-Igual que construcción: `PHYSICAL_PRODUCT` + `details.harvest_date`, `details.grade`, `details.cold_chain`. La trazabilidad de origen es un campo JSON, no una máquina de estados.
+Igual que construcción: `physical_product` + `details.harvest_date`, `details.grade`, `details.cold_chain`. La trazabilidad de origen es un campo JSON, no una máquina de estados.
 
 ---
 
 ## 5. Estrategias de Implementación Unificada
 
-### 5.1 Productos físicos genéricos → `PHYSICAL_PRODUCT`
+### 5.1 Productos físicos genéricos → `physical_product`
 
 | Categoría | Diferencia | Cómo se modela |
-|-----------|------------|----------------|
+|---|---|---|
 | Electrónica | Variantes por modelo/color | `details.variants[]` |
 | Ropa | Talla/color | `details.variants[]` |
 | Alimentos | Peso/presentación | `details.variants[]` |
 | Librería | Sin variantes | `stock_quantity` simple |
 | Ferretería | Tamaño/color | `details.variants[]` |
 
-### 5.2 Servicios con cita → `RESTAURANT_PROMO` + `Appointment`
+### 5.2 Servicios con cita → `restaurant_promo` + `appointments`
 
 | Categoría | Diferencia | Cómo se modela |
-|-----------|------------|----------------|
-| Peluquería | Slots | `details.requires_appointment`, `Appointment` |
-| Limpieza | Duración variable | `Appointment.duration_minutes` |
-| Reparación | Diagnóstico | `Appointment.details.stage` |
-| Consultoría | Por hora | `Appointment.duration_minutes` |
+|---|---|---|
+| Peluquería | Slots | `details.requires_appointment`, `appointments` |
+| Limpieza | Duración variable | `appointments.duration_minutes` |
+| Reparación | Diagnóstico | `appointments.details.stage` |
+| Consultoría | Por hora | `appointments.duration_minutes` |
 | Fitness | Sesiones | `details.sessions[]` |
 
 ```json
 {
   "benefit_description": "Corte + lavado",
   "daily_cap": 8,
-  "commission_type": "PERCENTAGE",
-  "commission_value": 20,
+  "commission_type": "percentage",
+  "commission_bps": 2000,
   "service_duration_minutes": 30,
   "requires_appointment": true
 }
 ```
 
-> `Appointment` no está integrado con `Item` en la UI; la relación existe en el schema (`Appointment.item_id`) pero el flujo de reserva de ítem es deuda.
+### 5.3 Servicios digitales → `physical_product` con `unlimited_stock`
 
-### 5.3 Servicios digitales → `PHYSICAL_PRODUCT` con stock finito
-
-Hoy **no** existe `unlimited_stock`. Opciones:
-
-1. Asignar un `stock_quantity` alto (p. ej. 999999) y documentarlo como limitación.
-2. Agregar `unlimited_stock: boolean` al schema y ajustar `ItemsService` (recomendado).
-
-No uses `stock_quantity: 0` para “ilimitado”: el servicio lo interpreta como sin stock y rechaza la venta.
+- `unlimited_stock = true` evita el stock finito.
+- No se usa `stock_quantity: 0` para “ilimitado”: el servicio lo interpreta como sin stock.
+- El PDF o enlace de acceso se entrega con el ticket.
 
 ### 5.4 Delivery / mensajería
 
-- El rol `COURIER` y `delivery_type = DELIVERY` ya existen.
-- `RESTAURANT_PROMO` + delivery cubre comida.
-- Mudanzas y envíos especiales requieren `details` (volumen, peso, fragile) y posiblemente un tipo nuevo.
+- El rol `courier` y `delivery_type = delivery` existen en el diseño.
+- `restaurant_promo` + delivery cubre comida.
+- Mudanzas y envíos especiales requieren `details` (volumen, peso, frágil) y posiblemente un tipo nuevo.
 
 ---
 
-## 6. Cómo Agregar un `ItemType`
+## 6. Cómo Agregar un Tipo de Ítem
 
 Checklist obligatorio:
 
 1. **ADR** en `docs/adr/` justificando por qué no alcanza un tipo existente.
-2. **Migración** de enum:
-   ```sql
-   ALTER TYPE "ItemType" ADD VALUE 'EVENT_TICKET';
-   ```
-   Prisma no permite agregar valores y usarlos en la misma transacción; usa `prisma migrate dev --create-only` y revisa el SQL.
-3. **Schema de validación** para `details` (Zod en `packages/shared-types`).
-4. **Servicio**: validar campos obligatorios y reglas de stock.
-5. **UI**: formulario de creación y vista de detalle.
-6. **Tests**: creación, validación, stock, comisión y estado.
-7. **Documentación**: este archivo, `DATABASE.md` §3.2 y `API_SPEC.md` §4.
-8. **Espejo Dart** en `apps/mobile-app/lib/shared/` si el tipo se usa en mobile.
+2. **Migración** que agrega el valor al `CHECK` de `items.type` (o a la tabla catálogo).
+3. **Validación** de `details` en `internal/catalog` con un struct Go específico.
+4. **Servicio:** validar campos obligatorios y reglas de stock.
+5. **Contrato:** actualizar `apps/backend/api/openapi.yaml`.
+6. **UI:** formulario de creación y vista de detalle.
+7. **Tests:** creación, validación, stock, comisión y estado.
+8. **Documentación:** este archivo, `DATABASE.md` §5 y `API_SPEC.md` §5.
 
-> Sin los 8 pasos, el tipo queda a medias: el enum existe pero el sistema no lo entiende.
+> Sin los 8 pasos, el tipo queda a medias: el valor existe pero el sistema no lo entiende.
 
 ---
 
 ## 7. Matriz de Decisión Rápida
 
-| Necesidad | Solución | Estado |
-|-----------|----------|--------|
-| Vender un producto con stock | `PHYSICAL_PRODUCT` | ✅ |
-| Vender un cupo con formulario y PDF | `TICKET_PASSAGE` | ✅ |
-| Vender una promo con beneficio | `RESTAURANT_PROMO` | ✅ |
-| Agendar una cita | `Appointment` | ✅ (sin UI completa) |
-| Operar un viaje de ómnibus | Módulo transporte | 🔲 Solo esquema |
-| Vender asiento numerado | `EVENT_TICKET` | 🔲 Propuesta |
-| Alquilar propiedad por fechas | `PROPERTY_RENTAL` | 🔲 Propuesta |
-| Curso con certificado | `EDUCATION_COURSE` | 🔲 Propuesta |
-| Producto digital ilimitado | `unlimited_stock` | 🔲 No existe |
-| Comisión en cascada | `commission_ledger` | 🔲 Solo esquema |
+| Necesidad | Solución | Etapa |
+|---|---|---|
+| Vender un producto con stock | `physical_product` | 3 |
+| Vender un cupo con formulario y PDF | `ticket_passage` | 3 |
+| Vender una promo con beneficio | `restaurant_promo` | 3 |
+| Agendar una cita | `appointments` | 3 |
+| Operar un viaje de ómnibus | Dominio transporte | 4 |
+| Vender asiento numerado | `event_ticket` | Propuesta |
+| Alquilar propiedad por fechas | `property_rental` | Propuesta |
+| Curso con certificado | `education_course` | Propuesta |
+| Producto digital ilimitado | `unlimited_stock` | 3 |
+| Comisión en cascada | `commission_ledger` + ledger | 4 |
 
 ---
 
 ## 8. Riesgos y Deuda
 
-| # | Riesgo | Impacto |
-|---|--------|---------|
-| 1 | `details` sin validación | Datos inconsistentes por tipo |
-| 2 | `stock_quantity = 0` mal interpretado | Ventas rechazadas o sobreventa |
-| 3 | Sin `unlimited_stock` | Digitales mal modelados |
-| 4 | `ItemType` en Prisma y en Dart sin generación | Deriva entre plataformas |
-| 5 | `Appointment` sin integración de catálogo | Citas manuales |
-| 6 | Transporte confundido con `TICKET_PASSAGE` | Expectativa incorrecta |
-| 7 | Agregar enum sin migración planificada | Deploy fallido |
+| # | Riesgo | Impacto | Mitigación |
+|---|---|---|---|
+| 1 | `details` sin validación | Datos inconsistentes por tipo | Struct Go por tipo + `422` |
+| 2 | `stock_quantity = 0` mal interpretado | Ventas rechazadas o sobreventa | `unlimited_stock` explícito |
+| 3 | Sin `unlimited_stock` | Digitales mal modelados | Incluirlo desde la Etapa 3 |
+| 4 | Enums duplicados entre backend, PWA y Flutter | Deriva entre plataformas | Generar desde OpenAPI |
+| 5 | `appointments` sin integración de catálogo | Citas manuales | Definir flujo en Etapa 3 |
+| 6 | Transporte confundido con `ticket_passage` | Expectativa incorrecta | Dominio separado |
+| 7 | Agregar tipo sin migración planificada | Deploy fallido | Checklist §6 |
 
-Plan: [`ROADMAP.md`](ROADMAP.md) Fase 2.
+Plan: [`ROADMAP.md`](ROADMAP.md) Etapa 3.
 
 ---
 
-**Última actualización**: 2026-11-29
-**Versión**: 2.0.0
+**Última actualización**: 2026-12-02
+**Versión**: 3.0.0
 **Owner**: Principal Engineer — NEXORED

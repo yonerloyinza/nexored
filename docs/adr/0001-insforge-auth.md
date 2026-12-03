@@ -1,7 +1,7 @@
-# ADR-0001 — InsForge como proveedor canónico de auth, storage y realtime
+# ADR 0001 — InsForge como proveedor de identidad
 
-- **Estado:** Aceptado
-- **Fecha:** 2026-11-29
+- **Estado:** Aceptado (revisado para backend Go)
+- **Fecha:** 2026-11-29 · **Revisión:** 2026-12-02
 - **Decisores:** Principal Engineer, Backend Lead
 - **Reemplaza:** Cualquier decisión previa sobre Ory Kratos
 
@@ -13,11 +13,12 @@ NEXORED necesita autenticación, almacenamiento de archivos y tiempo real. El pr
 
 ## Decisión
 
-1. **InsForge Auth** es el proveedor primario de autenticación: email/password, OTP, magic links y OAuth según configuración del proyecto.
-2. **InsForge Storage** (S3-compatible) es el storage por defecto; RustFS se usa en local y Cloudflare R2 como alternativa.
-3. **InsForge Realtime** está disponible, pero el backend usa **Socket.io** para los eventos de negocio. No se habilitan ambos para el mismo flujo.
-4. El **JWT local** queda como fallback de login cuando InsForge no está disponible. No es un proveedor paralelo.
-5. **Ory Kratos queda descartado.** No se agregan dependencias, tablas ni endpoints de Kratos.
+1. **InsForge Auth** es el proveedor primario de identidad: email/password, OTP, magic links y OAuth según configuración del proyecto.
+2. El backend **Go** verifica los JWT de InsForge por **JWKS** con caché y rotación de claves.
+3. **RustFS** (S3-compatible) es el storage por defecto en local y VPS; Cloudflare R2 es alternativa.
+4. **Gorilla WebSocket** es el transporte de eventos de negocio. No se habilita InsForge Realtime para el mismo flujo.
+5. El **fallback local argon2id + JWT** existe **solo** en `APP_ENV=development`. No es un proveedor paralelo y está prohibido en staging/producción.
+6. **Ory Kratos queda descartado.** No se agregan dependencias, tablas ni endpoints de Kratos.
 
 ## Consecuencias
 
@@ -25,23 +26,23 @@ NEXORED necesita autenticación, almacenamiento de archivos y tiempo real. El pr
 
 - Un solo proveedor de identidad gestionado.
 - Menos código propio de auth que mantener.
-- Storage y auth comparten configuración de proyecto.
+- Verificación stateless por JWKS, adecuada para escalado horizontal.
 
 ### Negativas / riesgos
 
-- Dependencia de disponibilidad de InsForge. Mitigación: fallback local de login.
-- El fallback de **refresh** no está implementado; si InsForge cae, las sesiones no se renuevan.
-- El adaptador actual (`insforge-auth.service.ts`) asume endpoints `/auth/*`; debe validarse contra la versión de InsForge desplegada.
+- Dependencia de disponibilidad de InsForge. Mitigación: caché de JWKS y reintentos.
+- Si InsForge cae, no se emiten tokens nuevos; las sesiones vigentes siguen válidas hasta expirar.
+- El contrato de InsForge debe validarse contra la versión desplegada.
 
 ## Reglas derivadas
 
-- No agregues Kratos.
-- No dupliques usuarios: el usuario local se sincroniza desde InsForge (`syncUserFromInsforge`).
-- El fallback local debe registrar un `security_event`; hoy solo loguea (deuda).
+- No agregues Kratos ni un segundo proveedor de identidad.
+- No dupliques usuarios: el usuario local se sincroniza desde el claim `sub` de InsForge.
+- El fallback local registra `security_event` y está bloqueado fuera de desarrollo.
 - Los tokens de InsForge no se persisten en el cliente más allá de lo necesario.
 
 ## Referencias
 
-- `apps/backend/src/insforge/`
-- `apps/backend/src/auth/auth.service.ts`
-- `docs/SECURITY_AND_AUDIT.md` §2
+- `docs/adr/0008-auth-sessions-devices.md`
+- `docs/SECURITY_AND_AUDIT.md` §3
+- `AGENTS.md` §11

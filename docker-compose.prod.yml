@@ -56,6 +56,9 @@ services:
   # BACKEND (NestJS)
   # ============================================
   backend:
+    build:
+      context: .
+      dockerfile: legacy/nestjs-backend/Dockerfile
     image: nexored/backend:latest
     container_name: nexored-backend
     restart: always

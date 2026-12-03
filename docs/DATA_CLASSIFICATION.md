@@ -2,7 +2,7 @@
 
 > Qué datos se recogen, dónde viven, cuánto se retienen y cómo se protegen.
 >
-> **Estado:** la clasificación es normativa. La implementación de cifrado en reposo y borrado automatizado está **pendiente**.
+> **Estado:** la clasificación es normativa para el backend Go objetivo. El cifrado en reposo y el borrado automatizado se implementan en la Etapa 1/7.
 
 ---
 
@@ -12,7 +12,7 @@
 |-------|------------|----------|
 | **P0 — Crítico** | Compromiso causa fraude o daño legal | Tokens, `password_hash`, documentos de identidad |
 | **P1 — PII** | Identifica a una persona | Teléfono, email, nombre, dirección, GPS |
-| **P2 — Financiero** | Montos y movimientos | `orders`, `wallet_transactions`, `commission_ledger` |
+| **P2 — Financiero** | Montos y movimientos | `orders`, `ledger_transactions`, `payment_records`, `commission_ledger` |
 | **P3 — Operativo** | Datos de negocio no sensibles | Catálogo, stock, estados |
 | **P4 — Público** | Diseñado para exponerse | Landing del agente, ticket público (con token) |
 
@@ -29,18 +29,19 @@
 | Avatar | `users.avatar_url` | P1 | No | Mientras la cuenta exista |
 | Teléfono del cliente | `orders.customer_phone` | P1 | No | 5 años (fiscal) |
 | Dirección de entrega | `orders.delivery_address` | P1 | No | 5 años |
-| Coordenadas de entrega | `orders.delivery_lat/lng` | P1 | No | 2 años |
+| Coordenadas de entrega | `orders.delivery_location` | P1 | No | 2 años |
 | Datos de pasajero | `order_items.passenger_data` | P1 | No | 2 años |
 | Documento de identidad | `order_items.passenger_data.document_id` | P0 | No | 1 año |
 | Teléfono de pasajero | `bookings.passenger_phone` | P1 | No | 2 años |
 | GPS del viaje | `trips.current_lat/lng`, `trip_events` | P1 | No | 90 días |
-| Evidencia de settlement | `settlements.evidence_url` | P2 | Signed URL | 5 años |
-| Refresh token | `refresh_tokens.token_hash` | P0 | Argon2id (hash) | 7 días + revocación |
-| Código OTP | `otp_verifications.code_hash` | P0 | Argon2id (hash) | 24 h |
+| Evidencia de pago externo | `payment_records.evidence_url` | P2 | Signed URL | 5 años |
+| Refresh token | `device_sessions.refresh_token_hash` | P0 | Argon2id (hash) | 30 días + revocación |
+| Código OTP | `otp_codes.code_hash` | P0 | Argon2id (hash) | 24 h |
+| PIN de recogida/cierre | `orders.pickup_pin_hash`, `orders.closing_pin_hash` | P0 | Argon2id (hash) | Mientras la orden exista |
 | Mensajes de chat | `chat_messages.content` | P1 | No | 1 año |
 | Imágenes de chat | `chat_messages.media_url` | P1 | Signed URL | 1 año |
 | Logs de acceso | `security_events` | P1 | No | 1 año |
-| Montos | `orders`, `wallets`, `commission_ledger` | P2 | No | 5 años |
+| Montos | `orders`, `ledger_transactions`, `payment_records`, `commission_ledger` | P2 | No | 5 años |
 | Catálogo | `items` | P3 | No | Mientras esté activo |
 | Landing pública | `agent_landings` | P4 | No | Mientras esté activa |
 
@@ -67,16 +68,16 @@
 | Nivel | Quién accede |
 |-------|--------------|
 | P0 | Servicio de auth; nunca un usuario final |
-| P1 | Dueño del dato, `OWNER` del negocio, el propio usuario |
-| P2 | `OWNER`, el titular de la wallet, auditoría |
+| P1 | Dueño del dato, `owner` del negocio, el propio usuario |
+| P2 | `owner`, el titular de la cuenta corriente, auditoría |
 | P3 | Miembros del negocio |
 | P4 | Público (con token o slug) |
 
 **Reglas:**
 
-- El `COURIER` ve la dirección de entrega solo de sus órdenes asignadas.
-- El `AGENT` ve el teléfono del cliente solo de sus órdenes.
-- En transporte, solo el chofer, el vendedor y sus subordinados ven datos completos del pasajero. `get_subordinate_agents()` **no está migrada**.
+- El `courier` ve la dirección de entrega solo de sus órdenes asignadas.
+- El `agent` ve el teléfono del cliente solo de sus órdenes.
+- En transporte, solo el chofer, el vendedor y sus subordinados ven datos completos del pasajero. `get_subordinate_agents()` se implementa en la Etapa 4.
 - El ticket público no expone el teléfono del negocio ni datos de otros clientes.
 
 ---
@@ -93,7 +94,7 @@
 | Chats | 1 año | Borrar contenido, conservar metadata |
 | GPS | 90 días | Agregar/anonimizar |
 | OTP | 24 h | Borrar |
-| Refresh tokens | 7 días | Borrar revocados |
+| Refresh tokens | 30 días | Borrar revocados |
 | Logs de seguridad | 1 año | Archivar |
 | Archivos de storage | Según entidad | Borrar con la entidad |
 
@@ -104,22 +105,22 @@
 - **Borrado:** solicitud manual; se anonimiza PII y se conservan finanzas.
 - **Portabilidad:** export CSV/JSON (pendiente).
 
-> No hay job de retención implementado. La política es manual hasta que exista un worker.
+> Los jobs de retención se implementan con Asynq en la Etapa 5. Hasta entonces la política es manual.
 
 ---
 
 ## 6. Cifrado
 
-| Capa | Estado |
-|------|--------|
-| TLS en tránsito | ✅ Nginx/Helmet |
-| Hash de passwords | ✅ Argon2id |
-| Hash de refresh tokens | ✅ Argon2id |
-| Hash de OTP | ✅ Argon2id |
-| Cifrado de columnas PII | 🔲 No implementado |
-| Cifrado de backups | 🟡 Depende del proveedor |
-| Cifrado de storage | 🟡 Depende de RustFS/R2 |
-| Signed URLs | ✅ TTL 1 h |
+| Capa | Estado objetivo |
+|------|-----------------|
+| TLS en tránsito | Traefik |
+| Hash de passwords | Argon2id |
+| Hash de refresh tokens | Argon2id |
+| Hash de OTP | Argon2id |
+| Cifrado de columnas PII | Planificado (pgcrypto o storage) |
+| Cifrado de backups | Depende del proveedor |
+| Cifrado de storage | Depende de RustFS/R2 |
+| Signed URLs | TTL corto |
 
 **Recomendación:** para documentos de identidad, usar pgcrypto o mover el dato a storage con signed URL y borrar la columna.
 
@@ -189,6 +190,6 @@ Ver [`SECURITY_AND_AUDIT.md`](SECURITY_AND_AUDIT.md) §11.
 
 ---
 
-**Última actualización**: 2026-11-29
-**Versión**: 2.0.0
+**Última actualización**: 2026-12-02
+**Versión**: 3.0.0
 **Owner**: Security Lead — NEXORED

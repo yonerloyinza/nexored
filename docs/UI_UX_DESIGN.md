@@ -8,7 +8,18 @@
 
 ## 1. Alcance Real
 
-### 1.1 PWA (Next.js)
+### 1.1 PWA (Next.js) — Cliente Final
+- **Acceso**: Magic Link sin registro + OTP para historial
+- **Funciones**: QR, tracking, chat, boleto PDF, cancelación
+- **Offline**: Service Worker + IndexedDB
+- **Instalable**: Sin tiendas
+- **Peso**: < 150KB
+
+### 1.1b Mobile App (Flutter) — Cliente Final
+- **Acceso**: Mismo teléfono/OTP que la PWA
+- **Funciones adicionales**: BLE, GPS tiempo real, push, historial completo, calificaciones
+- **Offline-first**: SQLite + sync engine
+- **Roles**: Pasajero
 
 | Ruta | Pantalla | Estado |
 |------|----------|--------|
@@ -26,12 +37,12 @@
 | Auth | Login, OTP | Implementado |
 | Business | Lista, detalle | Implementado |
 | Orders | Lista, detalle, scanner | Implementado |
-| Wallet | Wallet | Implementado |
+| Cuenta corriente | Cuenta corriente por moneda | Parcial (legado) |
 | Chat | Chat | Implementado |
 | Profile | Perfil | Implementado |
 | Transporte | Cabina, manifiesto, venta de cupo | Pendiente |
 
-> La app móvil es la superficie operativa de `OWNER`, `CASHIER`, `AGENT` y `COURIER`.
+> La app móvil es la superficie operativa de `owner`, `cashier`, `agent` y `courier`.
 
 ---
 
@@ -174,34 +185,34 @@ Siempre **texto + color**, nunca solo color.
 
 | Estado de orden | Texto | Color |
 |-----------------|-------|-------|
-| `RESERVED` | Reservado | Slate |
-| `AT_COUNTER` | En mostrador | Ámbar |
-| `PAID` | Pagado | Verde |
-| `IN_TRANSIT` | En camino | Ámbar |
-| `COMPLETED` | Completado | Verde |
-| `CANCELLED` | Cancelado | Rojo |
-| `EXPIRED` | Expirado | Slate |
+| `reserved` | Reservado | Slate |
+| `at_counter` | En mostrador | Ámbar |
+| `paid` | Pagado | Verde |
+| `in_transit` | En camino | Ámbar |
+| `completed` | Completado | Verde |
+| `cancelled` | Cancelado | Rojo |
+| `expired` | Expirado | Slate |
 
 | Estado de viaje | Texto | Color |
 |-----------------|-------|-------|
-| `SCHEDULED` | Programado | Slate |
-| `BOARDING` | Abordando | Ámbar |
-| `IN_TRANSIT` | En ruta | Verde |
-| `TERMINAL_STOP` | En terminal | Ámbar |
-| `DELAYED` | Retrasado | Ámbar |
-| `BREAKDOWN` | Avería | Rojo |
-| `TRANSFERRED` | Transbordado | Slate |
-| `FINISHED` | Finalizado | Verde |
-| `CANCELLED` | Cancelado | Rojo |
+| `scheduled` | Programado | Slate |
+| `boarding` | Abordando | Ámbar |
+| `in_transit` | En ruta | Verde |
+| `terminal_stop` | En terminal | Ámbar |
+| `delayed` | Retrasado | Ámbar |
+| `breakdown` | Avería | Rojo |
+| `transferred` | Transbordado | Slate |
+| `finished` | Finalizado | Verde |
+| `cancelled` | Cancelado | Rojo |
 
 | Estado de booking | Texto | Color |
 |-------------------|-------|-------|
-| `RESERVED` | Reservado | Slate |
-| `BOARDED` | Abordado | Verde |
-| `ALIGHTED` | Descendido | Verde |
-| `NO_SHOW` | No se presentó | Rojo |
-| `CANCELLED` | Cancelado | Rojo |
-| `TRANSFERRED` | Transbordado | Slate |
+| `reserved` | Reservado | Slate |
+| `boarded` | Abordado | Verde |
+| `alighted` | Descendido | Verde |
+| `no_show` | No se presentó | Rojo |
+| `cancelled` | Cancelado | Rojo |
+| `transferred` | Transbordado | Slate |
 
 > **No mezcles** estados de orden con estados de viaje. Son máquinas distintas.
 
@@ -237,7 +248,7 @@ Estados:
 
 ### 4.2 PWA `/history` — Historial
 
-- Entrada por OTP de 4 dígitos (email/SMS).
+- Entrada por OTP de 6 dígitos (email/SMS).
 - Lista de compras con negocio, fecha, monto, estado.
 - Filtro por estado y por negocio.
 - Empty: “Aún no tienes compras” + CTA “Escanear un QR”.
@@ -254,7 +265,7 @@ Estados:
 ### 4.4 Mobile — Login / OTP
 
 - Login por email/teléfono + password.
-- OTP de 4 dígitos con auto-avance y reenvío en 60 s.
+- OTP de 6 dígitos con auto-avance y reenvío en 60 s.
 - Error inline; no uses toast para errores de campo.
 - Loading en el botón, no en toda la pantalla.
 
@@ -265,12 +276,13 @@ Estados:
 - Scanner con permiso de cámara; fallback a entrada manual del código.
 - Acciones por rol: cajero (cobrar, cancelar), courier (recoger, entregar), agente (crear, cancelar).
 
-### 4.6 Mobile — Wallet
+### 4.6 Mobile — Cuenta corriente
 
-- Saldo total, retenido y disponible en tarjetas separadas.
-- Extracto con razón, monto y fecha.
-- Solicitar settlement con validación de saldo disponible.
-- Estado del settlement con los tres pasos de la doble confirmación.
+- Saldo informativo por moneda en tarjetas separadas (`CUP`, `MLC`, `USD`, `EUR`).
+- Extracto con concepto, monto, moneda y fecha.
+- Registrar pago externo con método, referencia y evidencia.
+- Estado del pago con los dos pasos de la doble confirmación (`recorded → confirmed`).
+- Aviso visible: “NEXORED no custodia dinero; el pago se realizó fuera de la plataforma”.
 
 ### 4.7 Mobile — Chat
 
@@ -356,7 +368,7 @@ Nunca muestres el `code` técnico ni el stack.
 
 - **Idioma:** español (Cuba). No hay framework i18n; los strings están hardcodeados. Agregar `next-intl`/`flutter_localizations` es deuda.
 - **Voz:** directa, operativa, sin marketing vacío.
-- **Botones:** verbo + objeto (“Confirmar pago”, “Solicitar retiro”).
+- **Botones:** verbo + objeto (“Confirmar pago”, “Registrar pago”).
 - **Errores:** qué pasó + qué hacer.
 - **Montos:** siempre con moneda (`1 250 CUP`), separador de miles y dos decimales solo si la divisa los usa.
 - **Fechas:** `dd MMM yyyy, HH:mm` en zona del negocio (`America/Havana` por defecto).
@@ -367,14 +379,14 @@ Nunca muestres el `code` técnico ni el stack.
 | Término | Uso |
 |---------|-----|
 | Negocio | `Business` |
-| Gestor / Agente | `AGENT` |
-| Mensajero | `COURIER` |
+| Gestor / Agente | `agent` |
+| Mensajero | `courier` |
 | Orden | Compra en el SaaS |
 | Viaje | `Trip` de transporte |
 | Cupo | `Booking` de transporte |
 | Encomienda | `Parcel` |
-| Liquidación | `Settlement` |
-| Billetera | `Wallet` |
+| Liquidación | Confirmación de pago externo |
+| Cuenta corriente | Cuenta por actor y moneda (reemplaza “billetera”) |
 
 ---
 
@@ -391,10 +403,10 @@ Nunca muestres el `code` técnico ni el stack.
 | 7 | Sin pantallas de transporte | Feature no usable |
 | 8 | Iconografía mixta (lucide + Material) | Inconsistencia entre plataformas |
 
-Plan: [`ROADMAP.md`](ROADMAP.md) Fase 2 y 4.
+Plan: [`ROADMAP.md`](ROADMAP.md) Etapas 3 y 4.
 
 ---
 
-**Última actualización**: 2026-11-29
-**Versión**: 2.0.0
+**Última actualización**: 2026-12-02
+**Versión**: 3.0.0
 **Owner**: Principal Engineer — NEXORED

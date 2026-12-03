@@ -10,18 +10,14 @@
 
 ## 1. Cómo se Genera el Código
 
-`HttpExceptionFilter`:
+El middleware de errores del backend Go:
 
-1. Si la excepción trae `code` en el response, lo usa.
-2. Si no, usa el nombre de la excepción sin `Exception`, en mayúsculas:
-   - `ForbiddenException` → `FORBIDDEN`
-   - `NotFoundException` → `NOT_FOUND`
-   - `ConflictException` → `CONFLICT`
-   - `UnauthorizedException` → `UNAUTHORIZED`
-   - `BadRequestException` → `BAD_REQUEST`
-3. Errores Prisma se mapean (ver §4).
-4. `ZodError` → `VALIDATION_ERROR` con `details` por campo.
+1. Si el error es de dominio y trae `code`, lo usa.
+2. Si es un error de validación de Gin/`oapi-codegen`, devuelve `VALIDATION_ERROR`.
+3. Si es un error de PostgreSQL, se mapea (ver §4).
+4. Si es un error de contexto (`deadline exceeded`), devuelve `TIMEOUT`.
 5. Error desconocido → `INTERNAL_ERROR`.
+6. Todo error incluye `request_id` y, si hay traza, `trace_id`.
 
 ---
 
@@ -30,15 +26,16 @@
 | HTTP | `code` | Cuándo | Acción del cliente |
 |------|--------|--------|--------------------|
 | 400 | `BAD_REQUEST` | Request malformado, archivo inválido | Corregir payload |
-| 400 | `VALIDATION_ERROR` | Query Prisma inválida | Corregir parámetros |
+| 400 | `VALIDATION_ERROR` | Parámetros de query inválidos | Corregir parámetros |
 | 401 | `UNAUTHORIZED` | Sin token, token expirado, refresh inválido | Re-login o refresh |
-| 403 | `FORBIDDEN` | Sin membresía o rol | No reintentar |
-| 404 | `NOT_FOUND` | Recurso inexistente | Verificar ID |
+| 403 | `FORBIDDEN` | Sin membresía, rol o scope | No reintentar |
+| 404 | `NOT_FOUND` | Recurso inexistente o cross-tenant | Verificar ID |
 | 409 | `CONFLICT` | Transición inválida, unique, estado | Refrescar estado |
-| 422 | `VALIDATION_ERROR` | DTO inválido (`ValidationPipe`) | Corregir campos marcados |
-| 429 | `THROTTLER` | Rate limit | Esperar |
+| 422 | `UNPROCESSABLE_ENTITY` | Regla de negocio violada | Corregir datos |
+| 429 | `RATE_LIMITED` | Rate limit | Esperar |
 | 500 | `INTERNAL_ERROR` | Error no controlado | Reintentar con backoff |
 | 503 | `SERVICE_UNAVAILABLE` | DB/cache caídos | Reintentar |
+| 504 | `TIMEOUT` | Contexto agotado | Reintentar |
 
 ---
 
@@ -72,9 +69,9 @@
 | `code` | HTTP | Mensaje | Causa |
 |--------|------|---------|-------|
 | `NOT_FOUND` | 404 | `Item not found` | ID inválido o inactivo |
-| `BAD_REQUEST` | 400 | `PHYSICAL_PRODUCT requires variants array` | `details` incompleto |
-| `BAD_REQUEST` | 400 | `TICKET_PASSAGE requires required_fields array` | `details` incompleto |
-| `BAD_REQUEST` | 400 | `RESTAURANT_PROMO requires benefit_description, daily_cap, commission_type, commission_value` | `details` incompleto |
+| `BAD_REQUEST` | 400 | `physical_product requires variants array` | `details` incompleto |
+| `BAD_REQUEST` | 400 | `ticket_passage requires required_fields array` | `details` incompleto |
+| `BAD_REQUEST` | 400 | `restaurant_promo requires benefit_description, daily_cap, commission_type, commission_bps` | `details` incompleto |
 | `BAD_REQUEST` | 400 | `Stock adjustments only for physical products` | Tipo incorrecto |
 | `CONFLICT` | 409 | `Invalid stock adjustment` | Stock insuficiente |
 | `BAD_REQUEST` | 400 | `Cannot change item type` | Update de `type` |
@@ -86,10 +83,10 @@
 | `code` | HTTP | Mensaje | Causa |
 |--------|------|---------|-------|
 | `NOT_FOUND` | 404 | `Order not found` | ID inválido o de otro tenant |
-| `CONFLICT` | 409 | `Order must be RESERVED for cashier pickup scan` | Estado incorrecto |
-| `CONFLICT` | 409 | `Order must be PAID for courier pickup scan` | Estado incorrecto |
-| `CONFLICT` | 409 | `Order must be IN_TRANSIT for delivery scan` | Estado incorrecto |
-| `CONFLICT` | 409 | `Order must be AT_COUNTER or RESERVED (delivery) for payment` | Estado incorrecto |
+| `CONFLICT` | 409 | `Order must be reserved for cashier pickup scan` | Estado incorrecto |
+| `CONFLICT` | 409 | `Order must be paid for courier pickup scan` | Estado incorrecto |
+| `CONFLICT` | 409 | `Order must be in_transit for delivery scan` | Estado incorrecto |
+| `CONFLICT` | 409 | `Order must be at_counter or reserved (delivery) for payment` | Estado incorrecto |
 | `CONFLICT` | 409 | `Order is not a pickup order` | `delivery_type` incorrecto |
 | `CONFLICT` | 409 | `Order is not a delivery order` | `delivery_type` incorrecto |
 | `CONFLICT` | 409 | `Invalid QR code` | Token no coincide |
@@ -100,21 +97,24 @@
 | `FORBIDDEN` | 403 | `Not authorized to cancel this order` | Sin permiso |
 | `FORBIDDEN` | 403 | `Cannot cancel another customer order` | Sin permiso |
 
-### 3.5 Wallet y Settlements
+### 3.5 Ledger y Pagos
 
 | `code` | HTTP | Mensaje | Causa |
 |--------|------|---------|-------|
-| `NOT_FOUND` | 404 | `Wallet not found` | Sin wallet para la divisa |
-| `FORBIDDEN` | 403 | `Not your wallet` | Wallet de otro usuario |
-| `FORBIDDEN` | 403 | `Wallet not in this business` | Tenant incorrecto |
-| `CONFLICT` | 409 | `Insufficient wallet balance` | Saldo total insuficiente |
-| `CONFLICT` | 409 | `Insufficient available balance` | `balance - held` insuficiente |
-| `CONFLICT` | 409 | `Insufficient held balance` | Retenido insuficiente |
-| `BAD_REQUEST` | 400 | `Invalid wallet type for settlement` | Tipo incorrecto |
-| `FORBIDDEN` | 403 | `Not your settlement` | Settlement de otro |
-| `FORBIDDEN` | 403 | `Only owners can mark settlements as paid` | Rol incorrecto |
-| `CONFLICT` | 409 | `Settlement is not in REQUESTED status` | Estado incorrecto |
-| `CONFLICT` | 409 | `Settlement is not in MARKED_PAID status` | Estado incorrecto |
+| `LEDGER_ACCOUNT_NOT_FOUND` | 404 | `Ledger account not found` | Cuenta inexistente o de otro actor |
+| `LEDGER_CURRENCY_MISMATCH` | 422 | `Currency mismatch` | Monedas distintas |
+| `LEDGER_UNBALANCED` | 422 | `Transaction is not balanced` | Débitos ≠ créditos |
+| `LEDGER_PERIOD_CLOSED` | 422 | `Period is closed` | Movimiento en período cerrado |
+| `LEDGER_ENTRY_IMMUTABLE` | 409 | `Ledger entries are append-only` | Intento de UPDATE/DELETE |
+| `LEDGER_REVERSAL_INVALID` | 409 | `Transaction cannot be reversed` | Ya reversada o estado inválido |
+| `PAYMENT_EVIDENCE_REQUIRED` | 422 | `Payment evidence is required` | Sin comprobante |
+| `PAYMENT_ALREADY_CONFIRMED` | 409 | `Payment is already confirmed` | Doble confirmación |
+| `PAYMENT_NOT_CONFIRMABLE` | 409 | `Payment cannot be confirmed` | Estado incorrecto |
+| `PAYMENT_PAYER_EQUALS_PAYEE` | 422 | `Payer and payee must differ` | Misma cuenta |
+| `DISCOUNT_REASON_REQUIRED` | 422 | `Discount reason is required` | Sin motivo |
+| `DISCOUNT_NOT_AUTHORIZED` | 403 | `Not authorized to grant discount` | Sin permiso |
+| `PERIOD_REOPEN_FORBIDDEN` | 403 | `Only platform admins can reopen a period` | Sin rol |
+| `CASH_CLOSING_ALREADY_CLOSED` | 409 | `Cash closing is already closed` | Doble cierre |
 
 ### 3.6 Chat
 
@@ -145,17 +145,19 @@
 
 ---
 
-## 4. Errores Prisma
+## 4. Errores de PostgreSQL
 
-| Prisma | `code` | HTTP | Significado |
-|--------|--------|------|-------------|
-| `P2002` | `CONFLICT` | 409 | Unique constraint |
-| `P2003` | `NOT_FOUND` | 404 | FK inexistente |
-| `P2025` | `NOT_FOUND` | 404 | Registro no encontrado |
-| `P2000` | `VALIDATION_ERROR` | 400 | Valor demasiado largo |
+| SQLSTATE | `code` | HTTP | Significado |
+|----------|--------|------|-------------|
+| `23505` | `CONFLICT` | 409 | Unique constraint |
+| `23503` | `CONFLICT` | 409 | FK inexistente o en uso |
+| `23514` | `VALIDATION_ERROR` | 400 | Check constraint |
+| `40001` | `CONFLICT` | 409 | Serialization failure; reintentar |
+| `40P01` | `CONFLICT` | 409 | Deadlock; reintentar |
+| `57014` | `TIMEOUT` | 504 | Query cancelada |
 | Otro | `DATABASE_ERROR` | 500 | Error de base de datos |
 
-> El mapeo de `P2003` a 404 es discutible (podría ser 409). No cambies el contrato sin actualizar a los clientes.
+> No expongas el SQLSTATE ni el nombre de la tabla al cliente. El `code` público es el de esta tabla.
 
 ---
 
@@ -167,9 +169,10 @@
     "code": "VALIDATION_ERROR",
     "message": "Validation failed",
     "details": {
-      "customerPhone": ["customerPhone must be a string"],
+      "customer_phone": ["customer_phone must be a string"],
       "items": ["items should not be empty"]
-    }
+    },
+    "request_id": "req_01H..."
   }
 }
 ```
@@ -182,7 +185,7 @@
 
 ## 6. Errores de WebSocket
 
-El gateway no usa el filtro HTTP. Convención propuesta (no implementada):
+El hub WebSocket no usa el middleware HTTP. Convención:
 
 ```json
 {
@@ -213,13 +216,13 @@ El gateway no usa el filtro HTTP. Convención propuesta (no implementada):
 ## 8. Agregar un Código
 
 1. Define el `code` en `packages/shared-types` si el cliente lo consume.
-2. Lánzalo con `new HttpException({ code, message }, status)`.
+2. Créalo como error tipado en `internal/platform/errors`.
 3. Agrégalo a este catálogo.
 4. Agrega un test que verifique el `code`.
 5. Actualiza el cliente si necesita un mensaje específico.
 
 ---
 
-**Última actualización**: 2026-11-29
-**Versión**: 2.0.0
+**Última actualización**: 2026-12-02
+**Versión**: 3.0.0
 **Owner**: Backend Lead — NEXORED

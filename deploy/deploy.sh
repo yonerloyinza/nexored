@@ -16,7 +16,7 @@ fi
 
 # Build images
 echo "📦 Building Docker images..."
-docker build -t nexored/backend:latest -f apps/backend/Dockerfile apps/backend
+docker build -t nexored/backend:latest -f legacy/nestjs-backend/Dockerfile legacy/nestjs-backend
 docker build -t nexored/pwa:latest -f apps/pwa-client/Dockerfile apps/pwa-client
 docker build -t nexored/admin:latest -f apps/admin-panel/Dockerfile apps/admin-panel
 

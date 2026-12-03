@@ -1,334 +1,325 @@
-# NEXORED — Roadmap por Features
+# NEXORED — Roadmap de Implementación
 
-> **Documento de Planificación y Seguimiento**
-> Versión: 4.0.0 | Fecha: 2026-11-30 | Actualizado: 2026-11-30
->
-> **Leyenda:** ✅ Done | 🟡 Partial | 🔲 Planned
-
----
-
-## Features Principales
-
-| # | Feature | Estado | % |
-|---|---------|--------|---|
-| F1 | Auth & Security | ✅ | 98% |
-| F2 | Business Management | ✅ | 95% |
-| F3 | Orders & Commerce | ✅ | 95% |
-| F4 | Agent Network & Commissions | ✅ | 98% |
-| F5 | Transport (Trips/Bookings) | ✅ | 98% |
-| F6 | Logistics (Parcels/BLE/Transbordo) | 🟡 | 70% |
-| F7 | Communication (Chat/Notifications) | ✅ | 95% |
-| F8 | Reputation & Analytics | ✅ | 95% |
-| F9 | PWA Client | 🟡 | 80% |
-| F10 | Admin Panel | 🟡 | 80% |
-| F11 | Mobile App (Flutter) | 🟡 | 90% |
-| F12 | Infrastructure & Deploy | ✅ | 95% |
+> **Documento de planificación y seguimiento**
+> Versión: 6.0.0 | Fecha: 2026-12-02
+> Plan vigente: backend **Go** desde cero. NestJS queda congelado como referencia.
 
 ---
 
-## F1: Auth & Security — ✅ 98%
+## 1. Principios del Roadmap
 
-| Entregable | Estado |
-|------------|--------|
-| InsForge Auth (email/password, OTP, magic links) | ✅ |
-| JWT local (access + refresh) + fallback | ✅ |
-| RBAC (OWNER, CASHIER, AGENT, COURIER, SYSTEM) | ✅ |
-| Multi-tenant isolation (Prisma middleware + RLS) | ✅ |
-| Rate limiting (@nestjs/throttler) | ✅ |
-| CORS allowlist | ✅ |
-| Helmet security headers | ✅ |
-| OTP rate limiting (5/min) | ✅ |
-| Magic link single-use (TTL 24h) | ✅ |
-
-**Pendiente:** Ninguno
+1. **Fundación antes que features:** sin auth, tenancy, migraciones, idempotencia y observabilidad, todo se reconstruye.
+2. **Ledger antes que ventas:** cada venta, comisión y descuento escribe en el libro. Si se deja para después, se migran datos y se pierde la confianza.
+3. **Comercio antes que transporte:** el vertical comercial valida auth, tenancy, ledger, orden, PIN, PDF y landing con menor complejidad.
+4. **Transporte después:** reutiliza las primitivas y agrega cupos, abordaje, cascada y offline.
+5. **Offline después del dominio estable:** sincronizar un dominio que aún cambia genera retrabajo.
+6. **Admin y growth al final:** primero operar, luego escalar.
+7. **Observabilidad transversal:** VictoriaMetrics se instala en la Etapa 1 y se instrumenta en cada etapa, no al final.
 
 ---
 
-## F2: Business Management — ✅ 95%
+## 2. Estado Actual
 
-| Entregable | Estado |
-|------------|--------|
-| Business CRUD + members | ✅ |
-| Multi-currency (CUP/MLC/USD/EUR) | ✅ |
-| Catalog visibility (PUBLIC/APPROVAL_REQUIRED) | ✅ |
-| Reputation scoring (business + agent) | ✅ |
-| Broadcast messages (owner → agents) | ✅ |
+| Etapa | Alcance | Estado |
+|---|---|---|
+| 0 | Reset documental, contratos, ADRs | 🟡 En curso |
+| 1 | Fundación Go + auth + tenancy + observabilidad | 🔲 Pendiente |
+| 2 | Trust layer: ledger informativo | 🔲 Pendiente |
+| 3 | Vertical comercio | 🔲 Pendiente |
+| 4 | Vertical transporte | 🔲 Pendiente |
+| 5 | Campo, offline y caja | 🔲 Pendiente |
+| 6 | Admin, reportes y growth | 🔲 Pendiente |
+| 7 | Hardening y lanzamiento | 🔲 Pendiente |
 
-**Pendiente:** Ninguno
-
----
-
-## F3: Orders & Commerce — ✅ 95%
-
-| Entregable | Estado |
-|------------|--------|
-| Polymorphic items (PHYSICAL_PRODUCT, TICKET_PASSAGE, RESTAURANT_PROMO) | ✅ |
-| Order state machine (RESERVED → COMPLETED) | ✅ |
-| Immutable financial ledger | ✅ |
-| Multi-currency wallets (strict isolation) | ✅ |
-| Settlement dual confirmation | ✅ |
-| PDF ticket generation | ✅ |
-| Stock management (TTL reservation) | ✅ |
-
-**Pendiente:** Ninguno
+**Estado del código:** no existe `go.mod` ni código Go. `apps/backend/` es NestJS legado (23 módulos, ~130 rutas, 11.319 líneas) y **no se porta tal cual**.
 
 ---
 
-## F4: Agent Network & Commissions — ✅ 98%
+## 3. Etapas
 
-| Entregable | Estado |
-|------------|--------|
-| Agent landing pages (slug, bio, images) | ✅ |
-| Referral codes + marketing kits | ✅ |
-| Appointment booking from landing | ✅ |
-| Agent network N:M (hierarchy levels) | ✅ |
-| Commission cascade (fixed/%/tiered/hybrid) | ✅ |
-| Commission ledger (immutable) | ✅ |
-| Settlement dual confirmation | ✅ |
-| Reputation scoring (agent effectiveness) | ✅ |
+### Etapa 0 — Reset y Contratos (1 semana)
 
-**Pendiente:** Integración de comisión con abordaje (paquete)
+**Objetivo:** una sola fuente de verdad y contratos aprobados antes de escribir código.
 
----
+- [x] Declarar Go como backend oficial y congelar NestJS.
+- [x] Actualizar `AGENTS.md` con stack, ledger informativo, VictoriaMetrics y reglas Cuba.
+- [x] Reescribir `ROADMAP.md`, `PROJECT_STATE.md`, `ARCHITECTURE.md`.
+- [x] Crear `docs/ACCOUNTING_MODEL.md`.
+- [x] Actualizar `API_SPEC.md`, `DATABASE.md`, `TESTING.md`, `IMPLEMENTATION_PLAN.md`, `README.md`.
+- [x] ADRs: `0005-go-backend`, `0006-informational-ledger`, `0007-victoriametrics-observability`, `0008-auth-sessions-devices`, `0009-offline-signed-qr`, `0010-no-payment-gateways`, `0011-contract-first`.
+- [ ] Crear `apps/backend/api/openapi.yaml` v1 con todos los recursos del §4.
+- [ ] Definir matriz de roles/scopes (`business_id`, `driver_id`, `trip_id`).
+- [ ] Aprobar el modelo contable y la matriz de permisos con el humano.
+- [ ] Decidir ubicación del legado NestJS antes de crear Go en `apps/backend/` (propuesta: `legacy/nestjs-backend/`).
+- [ ] Crear `apps/backend/` con `go.mod`, layout y `Makefile` (sin lógica de negocio).
 
-## F5: Transport (Trips/Bookings) — ✅ 98%
-
-| Entregable | Estado |
-|------------|--------|
-| Trip CRUD (routes, stops, capacity) | ✅ |
-| Trip state machine (scheduled → finished) | ✅ |
-| Capacity management (atomic lock) | ✅ |
-| Booking CRUD (reserved, boarded, alighted, no-show) | ✅ |
-| QR scanning (pickup + delivery) | ✅ |
-| GPS tracking (PostGIS + Redis GEO) | ✅ |
-| Transfer/transbordo (atomic migration) | ✅ |
-
-**Pendiente:** BLE layer en Flutter (F6)
+**Criterio de salida:** documentación consistente, OpenAPI aprobado, sin contradicciones entre docs y plan.
 
 ---
 
-## F6: Logistics (Parcels/BLE/Transbordo) — 🟡 70%
+### Etapa 1 — Fundación (2 semanas)
 
-| Entregable | Estado |
-|------------|--------|
-| Parcel CRUD (tracking, delivery, fee) | ✅ |
-| Parcel transfer (transbordo) | ✅ |
-| BLE communication (Flutter) | 🔲 |
-| BLE advertiser (chófer = peripheral) | 🔲 |
-| BLE scanner (pasajero = central) | 🔲 |
-| BLE encryption (AES-128 per trip) | 🔲 |
-| Offline sync engine (Store & Forward) | 🔲 |
-| Copilot/Assistant UI (second phone) | 🔲 |
+**Objetivo:** un binario Go que arranca, autentica, aísla tenants y emite métricas, logs y trazas.
 
-**Pendiente:** BLE layer completa, offline sync engine, copilot UI
+#### 1A. Plataforma
+- [ ] Layout `cmd/api`, `cmd/worker`, `internal/platform/*`.
+- [ ] Config por entorno (env + validación al arranque).
+- [ ] Logger JSON (`slog`) con `trace_id`, `request_id`, `tenant_id`.
+- [ ] Middleware: recovery, request ID, CORS allowlist, rate limit, timeout.
+- [ ] Errores tipados + envelope de error estable.
+- [ ] PostgreSQL + GORM + pool tuning; Redis.
+- [ ] Migrador SQL propio (`golang-migrate` o equivalente) y primera migración.
+- [ ] Health: `/health/live`, `/health/ready`, `/health/startup`.
+- [ ] Graceful shutdown.
 
----
+#### 1B. Auth y tenancy
+- [ ] Verificación JWT de InsForge (JWKS + caché + rotación).
+- [ ] Fallback local argon2id **solo desarrollo**.
+- [ ] Refresh token con familia, hash, rotación y detección de reuso.
+- [ ] Sesiones y dispositivos (`device_sessions`).
+- [ ] OTP y magic link.
+- [ ] `users`, `businesses`, `business_members`, RBAC.
+- [ ] Tenant context por request + `SET LOCAL` + RLS.
+- [ ] Matriz de scopes y guard por recurso.
+- [ ] Audit log de seguridad.
 
-## F7: Communication (Chat/Notifications) — ✅ 95%
+#### 1C. Confiabilidad
+- [ ] `idempotency_keys` global + middleware en mutaciones.
+- [ ] Transactional outbox + worker Asynq.
+- [ ] Feature flags básicos.
+- [ ] CI: build, test, lint, vulncheck, docker.
 
-| Entregable | Estado |
-|------------|--------|
-| Chat contextual (order-bound, trip-bound) | ✅ |
-| Broadcast messages (owner → agents) | ✅ |
-| Push notifications (FCM + SMS fallback) | ✅ |
-| Terminal alerts (countdown + acks) | ✅ |
-| Web Push (VAPID) PWA | ✅ |
+#### 1D. Observabilidad (VictoriaMetrics)
+- [ ] `docker-compose.observability.yml` con VictoriaMetrics, VictoriaLogs, VictoriaTraces, vmagent, vlagent, vtagent, vmalert, vmauth.
+- [ ] OTel SDK en Go: trazas OTLP → vtagent → VictoriaTraces.
+- [ ] Logs JSON → vlagent → VictoriaLogs.
+- [ ] `/metrics` Prometheus → vmagent → VictoriaMetrics.
+- [ ] Dashboard base (vmui o Grafana opcional): latencia, errores, saturación, DB, Redis, colas.
+- [ ] Reglas `vmalert` + Alertmanager: 5xx, latencia p95, cola atascada, DB caída.
+- [ ] `vmauth` como entrada única y documentación de puertos.
 
-**Pendiente:** Push SDK en Flutter (FCM)
-
----
-
-## F8: Reputation & Analytics — ✅ 95%
-
-| Entregable | Estado |
-|------------|--------|
-| Ratings 360° (verified boarding) | ✅ |
-| Reputation scoring (auto-calculated) | ✅ |
-| Business payment punctuality | ✅ |
-| Agent closure rate | ✅ |
-| Courier cash settlement rate | ✅ |
-
-**Pendiente:** Ninguno
-
----
-
-## F9: PWA Client — 🟡 80%
-
-| Entregable | Estado |
-|------------|--------|
-| Magic link ticket (`/t/[qrToken]`) | ✅ |
-| History (OTP-based) (`/history`) | ✅ |
-| Agent landing (`/a/[slug]`) | ✅ |
-| Passenger home (boleto) (`/passenger`) | ✅ |
-| Passenger tracking (`/passenger/track/[tripId]`) | ✅ |
-| Passenger chat (`/passenger/chat/[tripId]`) | ✅ |
-| Passenger rating (`/passenger/rate/[tripId]`) | ✅ |
-| Map in real-time (Mapbox/Leaflet) | 🔲 |
-| Service Worker offline tickets | ✅ |
-
-**Pendiente:** Mapa en vivo integrado
+**Criterio de salida:** login + refresh + aislamiento cross-tenant + health + CI verde + traza visible end-to-end en VictoriaTraces.
 
 ---
 
-## F10: Admin Panel — 🟡 80%
+### Etapa 2 — Trust Layer: Ledger Informativo (3 semanas)
 
-| Entregable | Estado |
-|------------|--------|
-| Layout (sidebar + content) | ✅ |
-| Dashboard en vivo | ✅ |
-| Trips CRUD (list + create) | ✅ |
-| Agents management | ✅ |
-| Vehicles management | ✅ |
-| Reports (liquidaciones) | ✅ |
-| Settings (business + subscription) | ✅ |
-| CRUD funcional completo (edit/delete) | 🔲 |
-| Reportes dinámicos con datos reales | 🔲 |
+**Objetivo:** que proveedor, gestor y mensajero vean el mismo número y puedan auditarlo.
 
-**Pendiente:** CRUD completo (edit/delete), reportes dinámicos
+- [ ] `ledger_accounts`, `ledger_transactions`, `ledger_entries` (append-only).
+- [ ] Invariantes: débito = crédito, sin saldo negativo no justificado, idempotencia.
+- [ ] `statements` con saldo inicial, movimientos, saldo final y aging.
+- [ ] `payment_records` con evidencia y doble confirmación.
+- [ ] `discounts` con motivo, alcance y autorizador.
+- [ ] `ledger_disputes` con evidencia y resolución.
+- [ ] `cash_closings` por turno.
+- [ ] `period_closes` con reapertura auditada.
+- [ ] Límite de crédito y freno por deuda (`paused_debt`, “pausado por deuda”).
+- [ ] Fórmula +30 % y cascada de comisiones integradas al ledger.
+- [ ] Reporte de transparencia: venta → comisión → liquidación.
+- [ ] Exportación CSV/PDF para contador externo.
+- [ ] Tests de concurrencia, idempotencia, reversos y cierres.
 
----
-
-## F11: Mobile App (Flutter) — 🟡 90%
-
-| Entregable | Estado |
-|------------|--------|
-| Auth (InsForge + local fallback) | ✅ |
-| Drift (SQLite offline-first) | ✅ |
-| Riverpod state management | ✅ |
-| GoRouter navigation | ✅ |
-| Driver cabin (abordaje, cobro, paradas) | ✅ |
-| Agent control tower | ✅ |
-| Passenger ticket + tracking | ✅ |
-| Parcel registration + tracking | ✅ |
-| Trip creator (stepper) | ✅ |
-| Rating 360° | ✅ |
-| Wallet multi-moneda | ✅ |
-| Chat | ✅ |
-| Profile | ✅ |
-| Orders list | ✅ |
-| Assistant/Copilot page | ✅ |
-5. **Sync status page** | ✅ |
-6. **BLE page** | ✅ |
-| QR scanner (mobile_scanner) | ✅ |
-| Offline sync engine | 🔲 |
-| BLE GATT communication | 🔲 |
-| Copilot/Assistant UI (vinculación) | 🔲 |
-
-**Pendiente:** BLE layer, offline sync engine, copilot UI
+**Criterio de salida:** venta simulada → asiento → estado de cuenta → pago externo → conciliación, sin descuadres.
 
 ---
 
-## F12: Infrastructure & Deploy — ✅ 95%
+### Etapa 3 — Vertical Comercio (3 semanas)
 
-| Entregable | Estado |
-|------------|--------|
-| Docker Compose (local) | ✅ |
-| Docker Compose (producción) | ✅ |
-| Nginx reverse proxy | ✅ |
-| GitHub Actions CI/CD | ✅ |
-| Testcontainers (PostgreSQL/Redis) | ✅ |
-| Trivy vulnerability scanning | ✅ |
-| Structured logging (pino) | ✅ |
-| Health checks | ✅ |
+- [ ] Businesses, members, invitaciones y RBAC fino.
+- [ ] Catálogo polimórfico: `physical_product`, `ticket_passage`, `restaurant_promo`.
+- [ ] Stock, variantes, TTL y `stock_events`.
+- [ ] Orders + state machine + `order_events`.
+- [ ] Scan de recogida/entrega, PIN y QR firmado.
+- [ ] Pagos externos informativos y cierre de orden.
+- [ ] Tickets públicos + PDF + magic link.
+- [ ] Agent landings, ítems promovidos y citas.
+- [ ] Notificaciones transaccionales.
 
-**Pendiente:** Deploy a staging + producción
+**Criterio de salida:** negocio → ítem → orden → PIN → asiento → PDF → landing, punta a punta.
 
 ---
 
-## Matriz de Dependencias entre Features
+### Etapa 4 — Vertical Transporte (4 semanas)
+
+- [ ] Vehicles, trips, stops, capacity.
+- [ ] Bookings, boarding, alighting, no-show, cancel, transfer.
+- [ ] Parcels, tracking, custody y COD informativo.
+- [ ] Agent network N:M + `trip_agent_permissions`.
+- [ ] Cascada de comisiones real (fixed/percentage/tiered/hybrid) + ledger.
+- [ ] Trip messages, terminal alerts, broadcast.
+- [ ] GPS + PostGIS + ETA.
+- [ ] Reviews 360°.
+- [ ] Transbordo atómico.
+- [ ] Manifiesto y operación de chófer.
+
+**Criterio de salida:** publicar viaje → vender cupo → abordar → cascada → estado de cuenta, sin descuadres.
+
+---
+
+### Etapa 5 — Campo, Offline y Caja (3 semanas)
+
+- [ ] `POST /sync/batch` + `GET /sync/changes` + dedup + resolución de conflictos.
+- [ ] QR firmado Ed25519 validable sin red.
+- [ ] Cola GPS offline y `offline-pack`.
+- [ ] SMS fallback y deep links WhatsApp.
+- [ ] Cortes de caja por turno y conciliación COD.
+- [ ] Cierre de sesión con sync pendiente.
+- [ ] Pruebas de caos offline.
+
+**Criterio de salida:** venta offline → sync → sin duplicados; QR validado sin red; caja cuadrada.
+
+---
+
+### Etapa 6 — Admin, Reportes y Growth (3 semanas)
+
+- [ ] Backoffice: disputas, fraude, flags, auditoría visual.
+- [ ] Dashboards operativos y financieros.
+- [ ] Exportaciones CSV/PDF.
+- [ ] Suscripciones informativas y cobranza manual.
+- [ ] Analítica de landings y kit de marketing.
+- [ ] API B2B y webhooks salientes (solo eventos, sin pagos).
+- [ ] Cupones y referidos **sin saldo retirable**.
+
+**Criterio de salida:** operador ve ocupación, comisiones y estado de cuenta; admin resuelve una disputa con evidencia.
+
+---
+
+### Etapa 7 — Hardening y Lanzamiento (3 semanas)
+
+- [ ] Unit + integración + e2e + carga (k6) + caos offline.
+- [ ] Auditoría de seguridad, RLS tests, revisión de dependencias.
+- [ ] Backups/PITR, DR, staging → producción.
+- [ ] Runbooks y on-call.
+- [ ] SLOs y alertas definitivas en VictoriaMetrics.
+- [ ] Cutover y plan de rollback.
+
+**Criterio de salida:** SLOs medidos, RTO/RPO documentados, sin hallazgos P0/P1 abiertos.
+
+---
+
+## 4. Mapa de Recursos del Backend
+
+| Dominio | Módulo | Prioridad | Etapa |
+|---|---|---|---|
+| Plataforma | health, metrics, version | P0 | 1 |
+| Auth | login, refresh, logout, OTP, magic link, sessions, devices | P0 | 1 |
+| Tenancy | businesses, members, RBAC, RLS | P0 | 1 |
+| Ledger | accounts, transactions, entries, statements | P0 | 2 |
+| Payments | payment_records, evidence, confirmation | P0 | 2 |
+| Discounts | discounts, adjustments, credit notes | P0 | 2 |
+| Disputes | ledger_disputes | P1 | 2 |
+| Cash | cash_closings, reconciliation | P1 | 2/5 |
+| Catalog | items, stock, pricing | P1 | 3 |
+| Orders | orders, state machine, scan, PDF | P1 | 3 |
+| Landings | agent_landings, promoted items, appointments | P1 | 3 |
+| Transport | vehicles, trips, stops, capacity | P1 | 4 |
+| Bookings | bookings, boarding, transfer | P1 | 4 |
+| Parcels | parcels, tracking, custody, COD | P1 | 4 |
+| Agents | links, permissions, hierarchy | P1 | 4 |
+| Commissions | cascade, settlement | P1 | 4 |
+| Messaging | chat, trip messages, alerts | P2 | 4 |
+| Realtime | WebSocket hub, rooms | P2 | 4 |
+| GPS | pings, PostGIS, ETA | P2 | 4 |
+| Sync | batch, changes, conflicts | P2 | 5 |
+| Notifications | push, SMS, WhatsApp, email | P2 | 3/5 |
+| Reviews | ratings 360 | P2 | 4 |
+| Storage | uploads, signed URLs | P1 | 1 |
+| PDF | tickets, statements | P1 | 3 |
+| Reports | dashboards, exports | P2 | 6 |
+| Admin | backoffice, disputes, flags | P2 | 6 |
+| Audit | security events, change log | P1 | 1 |
+| Feature flags | flags, overrides | P3 | 6 |
+
+**Estimación:** ~150–180 endpoints.
+
+---
+
+## 5. Observabilidad Transversal (VictoriaMetrics)
+
+| Tarea | Etapa | Criterio |
+|---|---|---|
+| Stack VictoriaMetrics en compose | 1 | 8 servicios sanos |
+| OTel trazas → VictoriaTraces | 1 | traza end-to-end visible |
+| Logs JSON → VictoriaLogs | 1 | búsqueda por `trace_id` |
+| Métricas → VictoriaMetrics | 1 | dashboard RED/USE |
+| Alertas `vmalert` + Alertmanager | 1 | alerta de prueba disparada |
+| Métricas de ledger y colas | 2 | descuadres y backlog visibles |
+| SLOs y error budget | 7 | reporte mensual |
+
+**Puertos:** VictoriaMetrics `8428`, vmagent `8429`, VictoriaLogs `9428`, vlagent `9429`, VictoriaTraces `10428`, vtagent `10429`, vmalert `8880`, vmauth `8427`, Alertmanager `9093`.
+
+---
+
+## 6. Dependencias entre Etapas
 
 ```
-F1 (Auth) → F2 (Business) → F3 (Orders)
-         → F4 (Agents)
-         → F5 (Trips) → F6 (Logistics)
-                    → F7 (Chat)
-F2 (Business) → F8 (Reputation)
-F2+F4+F5 → F9 (PWA)
-F2+F4+F5 → F10 (Admin)
-F5+F6 → F11 (Mobile)
-Todas → F12 (Infra)
+Etapa 0 (contratos)
+   │
+   ▼
+Etapa 1 (fundación + observabilidad)
+   │
+   ▼
+Etapa 2 (ledger)
+   │
+   ├──▶ Etapa 3 (comercio) ──▶ Etapa 5 (offline/caja)
+   │                                │
+   └──▶ Etapa 4 (transporte) ───────┘
+                                    │
+                                    ▼
+                            Etapa 6 (admin/growth)
+                                    │
+                                    ▼
+                            Etapa 7 (hardening)
 ```
 
 ---
 
-## Resumen de Estado
+## 7. Paralelización
 
-| Feature | Estado | % |
-|---------|--------|---|
-| F1: Auth & Security | ✅ | 98% |
-| F2: Business Management | ✅ | 95% |
-| F3: Orders & Commerce | ✅ | 95% |
-| F4: Agent Network & Commissions | ✅ | 98% |
-| F5: Transport (Trips/Bookings) | ✅ | 98% |
-| F6: Logistics (Parcels/BLE) | 🟡 | 70% |
-| F7: Communication | ✅ | 95% |
-| F8: Reputation & Analytics | ✅ | 95% |
-| F9: PWA Client | 🟡 | 80% |
-| F10: Admin Panel | 🟡 | 80% |
-| F11: Mobile App | 🟡 | 90% |
-| F12: Infrastructure | ✅ | 95% |
-| **Total** | | **90%** |
+| Semanas | Dev A (Go core) | Dev B (dominio) | Dev C (front/mobile) |
+|---|---|---|---|
+| 1 | Etapa 0 | OpenAPI | Revisión contratos |
+| 2–3 | Etapa 1 | Auth/tenancy | Auth UI |
+| 4–6 | Ledger | Ledger API | Estados de cuenta UI |
+| 7–9 | Comercio | Catálogo/orders | PWA tickets |
+| 10–13 | Transporte | Bookings/parcels | Flutter conductor |
+| 14–16 | Offline/sync | Caja | Sync Flutter |
+| 17–19 | Admin/reportes | Reports | Admin UI |
+| 20–22 | Hardening | Carga/seguridad | QA |
 
-### Lo que queda para producción
-
-| Feature | Pendiente | Esfuerzo |
-|---------|-----------|----------|
-| F6 | BLE layer (Flutter) + offline sync + copilot UI | 3-4 sem |
-| F9 | Mapa en vivo (Mapbox/Leaflet) | 1 sem |
-| F10 | CRUD completo + reportes dinámicos | 1-2 sem |
-| F11 | Offline sync engine + BLE GATT | 2-3 sem |
-| Testing | Cobertura ≥90% unit + E2E | 2-3 sem |
-| Deploy | Staging + producción | 1-2 sem |
-
-**Esfuerzo restante estimado: 8-12 semanas**
+**Duración:** ~22 semanas secuencial; **12–14 semanas** con 2–3 devs.
 
 ---
 
-## Decisiones Pendientes
+## 8. Riesgos del Plan
 
-| # | Decisión | Opciones | Recomendación |
-|---|----------|----------|---------------|
-| 1 | BLE en MVP o Fase posterior | MVP vs diferir | Fase posterior (complejidad alta) |
-| 5 | Copiloto/Assistant en MVP | MVP vs diferir | Fase posterior |
-| 6 | Encomiendas en MVP | MVP vs diferir | ✅ Ya implementado |
-| 7 | Ratings en MVP | MVP vs diferir | ✅ Ya implementado |
-| 8 | Transbordo en MVP | MVP vs diferir | ✅ Ya implementado |
+| # | Riesgo | Mitigación |
+|---|---|---|
+| 1 | Intentar portar NestJS | Prohibido: reescritura limpia guiada por contratos |
+| 2 | Ledger llega tarde | Etapa 2 antes de cualquier venta |
+| 3 | Offline confirma finanzas | El servidor es autoritativo; offline solo encola |
+| 4 | Multi-moneda mal modelada | Cuentas separadas por moneda desde el día uno |
+| 5 | Deuda técnica de auth | Refresh rotation + device binding en Etapa 1 |
+| 6 | Observabilidad al final | Stack instalado en Etapa 1 |
+| 7 | Alcance creep | Cada etapa tiene criterio de salida cerrado |
+
+---
+
+## 9. Hitos Demostrables
+
+| Hito | Etapa | Demo |
+|---|---|---|
+| H1 | 1 | Login, refresh, aislamiento cross-tenant, traza en VictoriaTraces |
+| H2 | 2 | Venta → asiento → estado de cuenta → pago externo |
+| H3 | 3 | Negocio → ítem → orden → PIN → PDF → landing |
+| H4 | 4 | Viaje → cupo → abordaje → cascada → estado de cuenta |
+| H5 | 5 | Venta offline → sync sin duplicados; QR sin red |
+| H6 | 6 | Dashboard operativo + disputa resuelta |
+| H7 | 7 | SLOs, backups y cutover |
 
 ---
 
 **Documento preparado por**: Arquitecto Principal — NEXORED
-**Fecha**: 2026-11-30
-**Versión**: 4.0.0
-**Estado**: En implementación (10/12 features completadas, 2 parciales)**Plan reestructurado por Features completas**
-
-### Resumen
-
-| Feature | Estado | % |
-|---------|--------|---|
-| F1: Auth & Security | ✅ | 98% |
-| F2: Business Management | ✅ | 95% |
-| F3: Orders & Commerce | ✅ | 95% |
-| F4: Agent Network & Commissions | ✅ | 98% |
-| F5: Transport (Trips/Bookings) | ✅ | 98% |
-| F6: Logistics (Parcels/BLE) | 🟡 | 70% |
-| F7: Communication | ✅ | 95% |
-| F8: Reputation & Analytics | ✅ | 95% |
-| F9: PWA Client | 🟡 | 80% |
-| F10: Admin Panel | 🟡 | 80% |
-| F11: Mobile App | 🟡 | 90% |
-| F12: Infrastructure | ✅ | 95% |
-| **Total** | | **90%** |
-
-### Lo que falta (solo 5 items)
-
-| # | Pendiente | Esfuerzo |
-|---|-----------|----------|
-| 1 | F6: BLE layer (Flutter) + offline sync + copilot UI | 3-4 sem |
-| 2 | F9: Mapa en vivo (Mapbox/Leaflet) en PWA | 1 sem |
-| 3 | F10: CRUD completo + reportes dinámicos en Admin Panel | 1-2 sem |
-| 4 | F11: Offline sync engine + BLE GATT en Flutter | 2-3 sem |
-| 5 | Deploy a staging + producción | 1-2 sem |
-
-**Esfuerzo restante estimado: 8-12 semanas**
-
-El roadmap está en `docs/ROADMAP.md` con estructura por features completas. El desarrollo ahora avanza por features completas en vez de micro-tareas, lo que acelera la implementación.
+**Fecha**: 2026-12-02
+**Versión**: 6.0.0

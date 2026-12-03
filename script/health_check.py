@@ -93,7 +93,7 @@ def main():
         print(f"{RED}{passed}/{total} services healthy{RESET}")
         print(f"\nTo start services:")
         print(f"  docker compose up -d postgres redis rustfs")
-        print(f"  cd apps/backend && pnpm start:dev")
+        print(f"  cd legacy/nestjs-backend && pnpm start:dev")
         print(f"  cd apps/pwa-client && pnpm dev")
 
     sys.exit(0 if passed == total else 1)
