@@ -77,7 +77,7 @@ export class InsforgeStorageService {
   // File operations
   async uploadFile(options: UploadOptions): Promise<StorageFile> {
     const formData = new FormData();
-    formData.append('file', options.file instanceof Buffer ? new Blob([options.file]) : options.file, options.path);
+    formData.append('file', options.file as any, options.path);
     if (options.contentType) formData.append('contentType', options.contentType);
     if (options.cacheControl) formData.append('cacheControl', options.cacheControl);
     if (options.upsert) formData.append('upsert', 'true');

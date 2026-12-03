@@ -83,7 +83,7 @@ services:
       - rustfs
     networks:
       - nexored-internal
-      - traefik-public
+      - traefik_internal
     labels:
       - "traefik.enable=true"
       - "traefik.http.routers.nexored-backend.rule=Host(`nexored.xprad.com`) && PathPrefix(`/api`)"
@@ -97,6 +97,13 @@ services:
   # PWA CLIENT (Next.js)
   # ============================================
   pwa-client:
+    build:
+      context: .
+      dockerfile: apps/pwa-client/Dockerfile
+      args:
+        NEXT_PUBLIC_API_URL: https://nexored.xprad.com
+        NEXT_PUBLIC_SOCKET_URL: https://nexored.xprad.com
+        NEXT_PUBLIC_PWA_URL: https://nexored.xprad.com
     image: nexored/pwa:latest
     container_name: nexored-pwa
     restart: always
@@ -107,7 +114,7 @@ services:
       NEXT_PUBLIC_PWA_URL: "https://nexored.xprad.com"
     networks:
       - nexored-internal
-      - traefik-public
+      - traefik_internal
     labels:
       - "traefik.enable=true"
       - "traefik.http.routers.nexored-pwa.rule=Host(`nexored.xprad.com`)"
@@ -119,6 +126,11 @@ services:
   # ADMIN PANEL (Next.js)
   # ============================================
   admin-panel:
+    build:
+      context: .
+      dockerfile: apps/admin-panel/Dockerfile
+      args:
+        NEXT_PUBLIC_API_URL: https://nexored.xprad.com
     image: nexored/admin:latest
     container_name: nexored-admin
     restart: always
@@ -127,7 +139,7 @@ services:
       NEXT_PUBLIC_API_URL: "https://nexored.xprad.com"
     networks:
       - nexored-internal
-      - traefik-public
+      - traefik_internal
     labels:
       - "traefik.enable=true"
       - "traefik.http.routers.nexored-admin.rule=Host(`admin.nexored.xprad.com`)"
@@ -143,6 +155,6 @@ volumes:
 networks:
   nexored-internal:
     driver: bridge
-  traefik-public:
+  traefik_internal:
     external: true
-    name: traefik_default
+    name: traefik_internal

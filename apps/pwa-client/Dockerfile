@@ -5,6 +5,15 @@ WORKDIR /app
 
 RUN npm install -g pnpm
 
+# Build args for Next.js public env vars
+ARG NEXT_PUBLIC_API_URL
+ARG NEXT_PUBLIC_SOCKET_URL
+ARG NEXT_PUBLIC_PWA_URL
+
+ENV NEXT_PUBLIC_API_URL=$NEXT_PUBLIC_API_URL
+ENV NEXT_PUBLIC_SOCKET_URL=$NEXT_PUBLIC_SOCKET_URL
+ENV NEXT_PUBLIC_PWA_URL=$NEXT_PUBLIC_PWA_URL
+
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml turbo.json ./
 COPY apps/pwa-client/package.json ./apps/pwa-client/
 COPY packages/shared-types/package.json ./packages/shared-types/
@@ -14,25 +23,6 @@ RUN pnpm install --frozen-lockfile
 COPY . .
 
 RUN pnpm build --filter=@nexored/pwa-client
-
-# Development stage
-FROM node:20-alpine AS development
-
-WORKDIR /app
-
-RUN npm install -g pnpm
-
-COPY package.json pnpm-lock.yaml pnpm-workspace.yaml turbo.json ./
-COPY apps/pwa-client/package.json ./apps/pwa-client/
-COPY packages/shared-types/package.json ./packages/shared-types/
-
-RUN pnpm install --frozen-lockfile
-
-COPY . .
-
-EXPOSE 3001
-
-CMD ["pnpm", "dev", "--filter=@nexored/pwa-client"]
 
 # Production stage
 FROM node:20-alpine AS production
@@ -52,4 +42,4 @@ EXPOSE 3001
 ENV PORT=3001
 ENV NODE_ENV=production
 
-CMD ["node", "server.js"]
+CMD ["node", "apps/pwa-client/server.js"]
