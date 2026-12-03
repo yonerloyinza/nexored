@@ -185,7 +185,8 @@ El sistema opera bajo un **modelo cerrado sin catálogo público**: el cliente f
 
 ### Estado de Git
 
-- Dos commits locales creados; no se ha hecho push.
+- Tres commits creados y pusheados a `origin/main`.
+- `.env` y `legacy/nestjs-backend/dist` ya no se trackean; las copias locales siguen en disco e ignoradas.
 - Quedan cambios preexistentes sin commit en PWA, admin, `docker-compose.prod.yml` y el servicio InsForge del legado.
 - No ejecutar limpiezas globales (`git reset --hard`, `git checkout .`).
 

@@ -25,7 +25,7 @@ Documentación aprobada. **Etapa 0 / T0.1** (scaffold Go + reubicación del lega
   - API mínima con `/health/live` y `/health/ready`, logs JSON y graceful shutdown.
 - Referencias actualizadas: `docker-compose*.yml`, `.github/workflows/ci.yml`, `deploy/deploy.sh`, `script/health_check.py`, `pnpm-workspace.yaml`, `pnpm-lock.yaml`.
 - Verificado: `go build`, `go vet`, `go test`, `golangci-lint`, Docker build/run, build del legado, `docker compose config`.
-- **Dos commits locales creados; no se ha hecho push.**
+- **Tres commits locales; push a `origin/main` completado.**
 
 ---
 
@@ -114,10 +114,12 @@ golangci-lint run ./...
 ## 8. Estado de Git
 
 - Rama: `main`.
-- Commits locales:
+- Commits:
   - `refactor: move legacy NestJS backend to legacy/nestjs-backend`
   - `feat(backend): bootstrap Go backend and align docs for Stage 0`
-- **No se ha hecho push.**
+  - `chore: stop tracking env files and legacy build artifacts`
+- **Push a `origin/main` completado.**
+- `.env` y `legacy/nestjs-backend/dist` ya no se trackean; las copias locales siguen en disco e ignoradas.
 - Quedan cambios preexistentes sin commit en PWA, admin, `docker-compose.prod.yml` y el servicio InsForge del legado.
 - No ejecutar `git reset --hard`, `git checkout .` ni limpiezas globales.
 
